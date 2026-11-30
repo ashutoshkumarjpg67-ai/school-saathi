@@ -131,7 +131,7 @@ function aiSendChat(e) {
       var errCode = (r.data && r.data.error) || ('HTTP ' + r.status);
       var hi = state.lang === 'hi';
       var friendly = errCode === 'gemini_api_key_not_configured'
-        ? (hi ? 'AI गेटवे अभी सेटअप में है — एडमिन को Supabase Secrets में GEMINI_API_KEY जोड़नी होगी।' : 'AI Gateway is ready, but GEMINI_API_KEY is not configured in Supabase Secrets yet.')
+        ? (hi ? 'AI गेटवे अभी सेटअप में है — एडमिन को Supabase Secrets में सर्वर AI कुंजी जोड़नी होगी।' : 'AI Gateway is ready, but the server AI key is not configured in Supabase Secrets yet.')
         : errCode === 'prompt_rejected_security'
         ? (hi ? 'सुरक्षा नीति के कारण यह अनुरोध अस्वीकार किया गया।' : 'Request blocked by security policy.')
         : errCode === 'rate_limit_exceeded'
@@ -190,6 +190,34 @@ function aiRefreshDashboard() {
       if (typeof state !== 'undefined' && state.view === 'ai' && typeof renderPage === 'function') renderPage();
     }
   }).catch(function () {});
+}
+
+function aiUploadDoc(e) {
+  if (e && e.preventDefault) e.preventDefault();
+  var baseUrl = (typeof SB_URL !== 'undefined' && SB_URL) ? SB_URL.replace(/\/+$/, '') : '';
+  var title = ($('aiDocTitle') && $('aiDocTitle').value || '').trim();
+  var cat = ($('aiDocCat') && $('aiDocCat').value) || 'policy';
+  var lvl = ($('aiDocLvl') && $('aiDocLvl').value) || 'staff';
+  var txt = ($('aiDocText') && $('aiDocText').value || '').trim();
+  if (!title || txt.length < 20) { if (typeof toast === 'function') toast('Enter title and at least 20 characters'); return false; }
+  if (!baseUrl) { if (typeof toast === 'function') toast('Online Supabase required'); return false; }
+  aiBuildAuthHeaders().then(function (hdrs) {
+    return fetch(baseUrl + '/functions/v1/ai-knowledge-search', {
+      method: 'POST', headers: hdrs,
+      body: JSON.stringify({ action: 'upload', title: title, category: cat, access_level: lvl, text: txt })
+    });
+  }).then(function (r) { return r.json().catch(function () { return {}; }); }).then(function (d) {
+    if (d && d.ok && d.document) {
+      aiState.docs.unshift(d.document);
+      if ($('aiDocTitle')) $('aiDocTitle').value = '';
+      if ($('aiDocText')) $('aiDocText').value = '';
+      if (typeof toast === 'function') toast('✓ Document indexed (' + (d.chunksCreated || 0) + ' chunks)');
+      if (typeof renderPage === 'function') renderPage();
+    } else {
+      if (typeof toast === 'function') toast('Upload failed: ' + ((d && d.error) || 'error'));
+    }
+  }).catch(function () { if (typeof toast === 'function') toast('Network error'); });
+  return false;
 }
 
 function aiRealSchoolMetrics() {
@@ -303,9 +331,22 @@ function aiCenterPage() {
       '<p class="card-sub">' + (hi ? 'AI द्वारा प्रस्तावित नोटिस, होमवर्क या कार्य आपकी अनुमति के बिना कभी लागू नहीं होते।' : 'AI-proposed notices, homework, and updates are staged here and never execute without explicit admin approval.') + '</p>' +
       apprHtml + '</div>';
   } else if (aiState.tab === 'knowledge') {
-    content = '<div class="card"><h3>📚 ' + (hi ? 'स्कूल नॉलेज बेस (RAG)' : 'School Knowledge Base (RAG)') + '</h3>' +
-      '<p class="card-sub">' + (hi ? 'स्कूल नियम, फीस स्ट्रक्चर, छुट्टियों की सूची और हैंडबुक यहाँ जोड़े जाएँगे (फेज़ 8 pgvector)।' : 'Upload school policies, fee rules, holiday lists, and handbooks for source-grounded answers (Phase 8 pgvector).') + '</p>' +
-      '<div class="empty">' + (hi ? 'अभी कोई दस्तावेज़ अपलोड नहीं है।' : 'No school documents uploaded yet.') + '</div></div>';
+    var canUpload = state.role === 'school' || state.role === 'principal';
+    var upForm = canUpload
+      ? '<form class="form-grid mb-12" onsubmit="return aiUploadDoc(event)">' +
+          '<div><label>' + (hi ? 'दस्तावेज़ शीर्षक' : 'Document Title') + '</label><input id="aiDocTitle" placeholder="' + (hi ? 'जैसे: फीस नियम 2026-27' : 'e.g. Fee Policy 2026-27') + '"></div>' +
+          '<div><label>' + (hi ? 'श्रेणी' : 'Category') + '</label><select id="aiDocCat"><option value="policy">Policy</option><option value="fees">Fee Rules</option><option value="admission">Admission</option><option value="holidays">Holiday List</option><option value="calendar">Calendar</option><option value="handbook">Handbook</option></select></div>' +
+          '<div><label>' + (hi ? 'पहुँच स्तर' : 'Access Level') + '</label><select id="aiDocLvl"><option value="all">All (incl. Parents)</option><option value="staff" selected>Staff & Teachers</option><option value="admin_only">Admin / Principal Only</option></select></div>' +
+          '<div class="full"><label>' + (hi ? 'दस्तावेज़ पाठ (टेक्स्ट पेस्ट करें)' : 'Document Text') + '</label><textarea id="aiDocText" rows="4" placeholder="' + (hi ? 'स्कूल नियम, छुट्टियाँ या फीस विवरण यहाँ पेस्ट करें…' : 'Paste school policy, holiday list, or admission rules here…') + '"></textarea></div>' +
+          '<div class="full"><button type="submit" class="btn">📤 ' + (hi ? 'अपलोड व इंडेक्स करें' : 'Upload & Index (pgvector)') + '</button></div>' +
+        '</form>'
+      : '';
+    var docsHtml = aiState.docs.length
+      ? aiState.docs.map(function (dc) { return '<div class="notice"><b>' + esc(dc.title) + '</b><span>' + esc(dc.category) + ' • ' + esc(dc.access_level) + '</span></div>'; }).join('')
+      : '<div class="empty">' + (hi ? 'अभी कोई दस्तावेज़ अपलोड नहीं है।' : 'No school documents uploaded yet.') + '</div>';
+    content = '<div class="card"><h3>📚 ' + (hi ? 'स्कूल नॉलेज बेस (RAG + pgvector)' : 'School Knowledge Base (RAG + pgvector)') + '</h3>' +
+      '<p class="card-sub">' + (hi ? 'स्कूल नियम, फीस स्ट्रक्चर और छुट्टियों की सूची अपलोड करें ताकि AI सटीक सोर्स के साथ जवाब दे।' : 'Upload school policies, fee structures, and holiday lists for tenant-isolated, source-grounded AI answers.') + '</p>' +
+      upForm + docsHtml + '</div>';
   } else if (aiState.tab === 'history') {
     content = '<div class="card"><h3>🕘 ' + (hi ? 'बातचीत इतिहास' : 'Conversation History') + '</h3>' +
       (aiState.messages.length ? '<p class="muted">' + aiState.messages.length + ' messages in current session.</p>' : '<div class="empty">' + (hi ? 'अभी कोई पिछली AI बातचीत नहीं है।' : 'No previous AI conversations yet.') + '</div>') +

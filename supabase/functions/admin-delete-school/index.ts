@@ -52,6 +52,8 @@ const CHILD_TABLES = [
   'ss_ai_usage_logs',
   'ss_ai_audit_logs',
   'ss_ai_conversations',
+  'ss_school_document_chunks',
+  'ss_school_documents',
 ]
 
 const STORAGE_BUCKETS = ['school-logos', 'student-photos']

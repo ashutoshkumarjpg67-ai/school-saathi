@@ -87,8 +87,8 @@ const EXPECTED_PUBLIC = [
 ];
 
 describe('grant matrix (from repo SQL 01-39)', () => {
-  it('41 RPCs exist in the repo (roadmap Appendix C listed 20 at v67)', () => {
-    assert.equal(MATRIX.size, 41, [...MATRIX.keys()].sort().join(', ')); // v141: +3 (SQL 52); v146: SQL 54 net 0; SQL 56 (+1); SQL 61 (+3: ss_gen_school_code, ss_schools_assign_code, ss_resolve_school_code)
+  it('42 RPCs exist in the repo (roadmap Appendix C listed 20 at v67)', () => {
+    assert.equal(MATRIX.size, 42, [...MATRIX.keys()].sort().join(', ')); // v141: +3 (SQL 52); v146: SQL 54 net 0; SQL 56 (+1); SQL 61 (+3); SQL 63 (+1: ss_ai_search_chunks)
   });
 
   it('PUBLIC execute remains only on the trigger function (SQL 39 closed the other 7)', () => {
@@ -179,7 +179,7 @@ describe('SECURITY DEFINER hygiene (static)', () => {
 
   it('every SECURITY DEFINER function sets search_path (no search_path-hijack hole)', () => {
     const blocks = fnBlocks();
-    assert.equal(blocks.length, 68, 'expected 68 CREATE FUNCTION blocks in SQL 01-61'); // +3 in SQL 61 (ss_gen_school_code, ss_schools_assign_code, ss_resolve_school_code)
+    assert.equal(blocks.length, 69, 'expected 69 CREATE FUNCTION blocks in SQL 01-63'); // +3 in SQL 61; +1 in SQL 63 (ss_ai_search_chunks)
     for (const { name, head } of blocks) {
       if (/security definer/i.test(head)) {
         assert.match(head, /set search_path/i, `${name}: SECURITY DEFINER without search_path`);
@@ -226,7 +226,7 @@ describe('table grants (static)', () => {
     sql = sql.replace(/--[^\n]*/g, ' ');
     const flat = sql.replace(/\s+/g, ' ');
     const literalCrud = [...flat.matchAll(/grant select, insert, update, delete on public\.(ss_[a-z_0-9]+) to authenticated;/gi)].map((m) => m[1]).sort();
-    const expectedExtra = ['ss_ai_action_approvals', 'ss_ai_audit_logs', 'ss_ai_conversations', 'ss_ai_messages', 'ss_ai_tasks', 'ss_ai_usage_logs', 'ss_classes', 'ss_holidays', 'ss_push_tokens', 'ss_staff', 'ss_timetable'];
+    const expectedExtra = ['ss_ai_action_approvals', 'ss_ai_audit_logs', 'ss_ai_conversations', 'ss_ai_messages', 'ss_ai_tasks', 'ss_ai_usage_logs', 'ss_classes', 'ss_holidays', 'ss_push_tokens', 'ss_school_document_chunks', 'ss_school_documents', 'ss_staff', 'ss_timetable'];
     assert.deepEqual(literalCrud, expectedExtra);
     const crud = new Set([...loopTables, ...literalCrud]);
     assert.deepEqual([...crud].sort(), [...loopTables, ...expectedExtra].sort());
