@@ -39,19 +39,33 @@ export function allowedDocLevelsForRole(role: string): string[] {
 }
 
 export async function embedTextGemini(text: string): Promise<number[] | null> {
-  const apiKey = typeof Deno !== 'undefined' ? (Deno.env.get('GEMINI_API_KEY') || '') : '';
+  const apiKey = typeof Deno !== 'undefined' ? (Deno.env.get('GEMINI_API_KEY') || '').trim().replace(/^['"]|['"]$/g, '') : '';
   if (!apiKey) return null;
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent?key=${encodeURIComponent(apiKey)}`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: 'models/text-embedding-004',
-      content: { parts: [{ text: String(text || '').slice(0, 2000) }] },
-    }),
-  });
-  if (!res.ok) return null;
-  const data = await res.json().catch(() => ({}));
-  const vals = data?.embedding?.values;
-  return Array.isArray(vals) && vals.length === 768 ? vals : null;
+  const snippet = String(text || '').slice(0, 2000);
+  const models = [
+    { id: 'gemini-embedding-001', withDim: true },
+    { id: 'text-embedding-004', withDim: false },
+  ];
+  for (const m of models) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${m.id}:embedContent?key=${encodeURIComponent(apiKey)}`;
+      const payload: Record<string, unknown> = {
+        model: `models/${m.id}`,
+        content: { parts: [{ text: snippet }] },
+      };
+      if (m.withDim) payload.outputDimensionality = 768;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) continue;
+      const data = await res.json().catch(() => ({}));
+      const vals = data?.embedding?.values;
+      if (Array.isArray(vals) && vals.length === 768) return vals;
+    } catch {
+      // Fall through to keyword search safely
+    }
+  }
+  return null;
 }

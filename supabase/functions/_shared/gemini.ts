@@ -95,10 +95,12 @@ export async function callGemini(opts: GeminiCallOptions): Promise<GeminiCallRes
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const genCfg: Record<string, unknown> = {
       temperature: opts.temperature ?? 0.3,
-      maxOutputTokens: opts.maxOutputTokens ?? 1024,
+      maxOutputTokens: opts.maxOutputTokens ?? 1536,
     };
-    if (/^gemini-2\.5-flash/i.test(model)) {
+    if (/^gemini-2\.5-flash/i.test(model) || model === 'gemini-flash-latest') {
       genCfg.thinkingConfig = { thinkingBudget: 0 };
+    } else if (/^gemini-3/i.test(model)) {
+      genCfg.thinkingConfig = { thinkingLevel: 'MINIMAL' };
     }
     const body = {
       system_instruction: { parts: [{ text: opts.systemInstruction }] },

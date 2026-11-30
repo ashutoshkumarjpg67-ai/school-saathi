@@ -172,6 +172,7 @@ Deno.serve(async (req: Request) => {
     }),
     admin.from('ss_audit_log').insert({
       school_id: auth.schoolId,
+      local_id: 'ai-aud-' + approvalId.slice(0, 8),
       ts: nowIso,
       actor: `${auth.actorName} (${auth.role})`,
       action: `AI action approved: ${appr.action_type}`,

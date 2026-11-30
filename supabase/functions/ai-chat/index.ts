@@ -9,6 +9,7 @@ import { checkPromptInjection, redactPiiText } from '../_shared/redact.ts';
 import { callGemini } from '../_shared/gemini.ts';
 import { resolveAgentForRequest, buildAgentSystemInstruction } from '../_shared/orchestrator.ts';
 import { fetchAuthorizedContext, extractProposedAction } from '../_shared/tools.ts';
+import { allowedDocLevelsForRole, embedTextGemini } from '../_shared/rag.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -125,7 +126,52 @@ Deno.serve(async (req: Request) => {
     text: m.content,
   }));
 
-  const verifiedContext = await fetchAuthorizedContext(admin, auth, agent);
+  // Retrieve verified school context + optional tenant-isolated RAG knowledge chunks
+  const allowedLevels = allowedDocLevelsForRole(auth.role);
+  const [baseContext, docCheck] = await Promise.all([
+    fetchAuthorizedContext(admin, auth, agent),
+    admin.from('ss_school_documents').select('id', { count: 'exact', head: true })
+      .eq('school_id', auth.schoolId).in('access_level', allowedLevels),
+  ]);
+
+  let ragSnippet = '';
+  if ((docCheck.count || 0) > 0) {
+    const emb = await embedTextGemini(red.redacted);
+    if (emb) {
+      const { data: matches } = await admin.rpc('ss_ai_search_chunks', {
+        p_school_id: auth.schoolId,
+        p_embedding: `[${emb.join(',')}]`,
+        p_access_levels: allowedLevels,
+        p_limit: 3,
+      });
+      const good = (matches || []).filter((m: { similarity: number }) => Number(m.similarity) >= 0.42);
+      if (good.length) {
+        ragSnippet = '\n\nSCHOOL KNOWLEDGE BASE EXCERPTS:\n' + good.map((g: { title?: string; content: string }) =>
+          `[${g.title || 'School Doc'}]: ${g.content}`
+        ).join('\n');
+      }
+    }
+    if (!ragSnippet) {
+      const words = red.redacted.replace(/[%_'"\\]/g, ' ').split(/\s+/).filter((w) => w.length >= 4).slice(0, 3);
+      if (words.length) {
+        const { data: kw } = await admin.from('ss_school_document_chunks')
+          .select('content, ss_school_documents!inner(title, access_level)')
+          .eq('school_id', auth.schoolId)
+          .ilike('content', `%${words[0]}%`)
+          .limit(3);
+        const okKw = (kw || []).filter((d: { ss_school_documents?: { access_level?: string } }) =>
+          allowedLevels.includes(d.ss_school_documents?.access_level || '')
+        );
+        if (okKw.length) {
+          ragSnippet = '\n\nSCHOOL KNOWLEDGE BASE EXCERPTS:\n' + okKw.map((g: { content: string; ss_school_documents?: { title?: string } }) =>
+            `[${g.ss_school_documents?.title || 'School Doc'}]: ${g.content}`
+          ).join('\n');
+        }
+      }
+    }
+  }
+
+  const verifiedContext = baseContext + ragSnippet;
   const systemInstruction = buildAgentSystemInstruction(resolved.agent, auth.schoolName, auth.role, lang, verifiedContext);
 
   const aiRes = await callGemini({

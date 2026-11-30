@@ -35,7 +35,7 @@
 'use strict';
 
 /* ================= constants ================= */
-var APP_VERSION = 179;
+var APP_VERSION = 180;
 var DB_KEY = 'schoolSaathiDBv1';
 var SESSION_KEY = 'schoolSaathiSession';
 var SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // Phase 1 (CR-1/H-1): absolute max age of a local session — 30 days from the interactive login.
@@ -545,7 +545,9 @@ function sbSignIn(email, pw, captchaToken) {
   return sbAuthFetch('/auth/v1/token?grant_type=password', { method: 'POST', body: body });
 }
 function sbSignOut(token) {
-  return sbAuthFetch('/auth/v1/logout', { method: 'POST', token: token, body: {} });
+  // v180: scope=local signs out ONLY this device/browser instead of killing
+  // every active session across the admin's other phones/laptops.
+  return sbAuthFetch('/auth/v1/logout?scope=local', { method: 'POST', token: token, body: {} });
 }
 function sbRefresh(refreshToken) {
   return sbAuthFetch('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: { refresh_token: refreshToken } });
@@ -7363,6 +7365,14 @@ function doTeacherLogin(e) {
   }
   err.classList.add('hidden');
   loginAs(a);
+  try {
+    var srvTid = (a && a.schoolUid && sbIsOnline()) ? (sbServerSchoolMap()[a.schoolUid] || null) : null;
+    if (srvTid && typeof sbTeacherCloudLogin === 'function') {
+      sbTeacherCloudLogin(srvTid, id, pw).then(function (tr) {
+        if (tr && tr.ok && tr.token && state.role === 'teacher') state.cloudTeacherToken = tr.token;
+      }).catch(function () {});
+    }
+  } catch (eTk) {}
   return false;
 }
 // v88 (Phase 4): staff cloud login (SQL 30). A staff member (Principal,
@@ -7507,6 +7517,14 @@ function doStaffLogin(e) {
   }
   err.classList.add('hidden');
   loginAs(a);
+  try {
+    var srvSid = (a && a.schoolUid && sbIsOnline()) ? (sbServerSchoolMap()[a.schoolUid] || null) : null;
+    if (srvSid && typeof sbStaffCloudLogin === 'function') {
+      sbStaffCloudLogin(srvSid, id, pw).then(function (sr) {
+        if (sr && sr.ok && sr.token && (state.role === 'principal' || state.role === 'accountant' || state.role === 'staff')) state.cloudStaffToken = sr.token;
+      }).catch(function () {});
+    }
+  } catch (eSk) {}
   return false;
 }
 function teacherRecord() {
