@@ -1,5 +1,5 @@
-/* School Saathi — Enterprise AI Command Center UI (v180)
-   Navy-Blue (#2B2D7B) & Gold (#F59E0B) responsive, bilingual (EN/HI), zero-fake-stats AI dashboard.
+/* School Saathi — Enterprise AI Command Center UI (v181)
+   Unified Voice + Text Command Hub, Navy-Blue (#2B2D7B) & Gold (#F59E0B), bilingual (EN/HI), zero-fake-stats.
    All AI responses are HTML-escaped via esc() before rendering (zero raw HTML injection). */
 
 var AI_AGENTS_META = [
@@ -14,10 +14,22 @@ var AI_AGENTS_META = [
 ];
 
 var AI_QUICK_PROMPTS = [
-  { ag: 'principal',  en: 'Give today\'s school summary in Hindi and English', hi: 'आज का स्कूल सारांश हिंदी और अंग्रेज़ी में बताओ' },
-  { ag: 'teacher',    en: 'Create 10 Bihar Board Class 8 Science MCQs',        hi: 'कक्षा 8 विज्ञान के 10 बिहार बोर्ड MCQ बनाओ' },
-  { ag: 'finance',    en: 'Draft a polite Hindi fee reminder message',         hi: 'बकाया फीस के लिए विनम्र हिंदी रिमाइंडर लिखो' },
-  { ag: 'operations', en: 'Draft a winter holiday notice in Hindi and English',hi: 'शीतकालीन अवकाश का औपचारिक नोटिस हिंदी और अंग्रेज़ी में लिखो' }
+  { cat: 'admin',     ag: 'principal',  en: 'Give today\'s school summary in Hindi and English',         hi: 'आज का स्कूल सारांश हिंदी और अंग्रेज़ी में बताओ' },
+  { cat: 'notices',   ag: 'operations', en: 'Draft a winter holiday notice in Hindi and English',        hi: 'शीतकालीन अवकाश का नोटिस हिंदी और अंग्रेज़ी में लिखो' },
+  { cat: 'notices',   ag: 'operations', en: 'Draft a Parent-Teacher Meeting (PTM) notice in Hindi & EN', hi: 'पेरेंट-टीचर मीटिंग (PTM) का औपचारिक नोटिस लिखो' },
+  { cat: 'teaching',  ag: 'teacher',    en: 'Create 10 Bihar Board Class 8 Science MCQs',                hi: 'कक्षा 8 विज्ञान के 10 बिहार बोर्ड MCQ बनाओ' },
+  { cat: 'teaching',  ag: 'teacher',    en: 'Create a 40-minute Class 6 Maths lesson plan',              hi: 'कक्षा 6 गणित के लिए 40 मिनट की पाठ योजना बनाओ' },
+  { cat: 'finance',   ag: 'finance',    en: 'Draft a polite Hindi fee reminder message',                 hi: 'बकाया फीस के लिए विनम्र हिंदी रिमाइंडर लिखो' },
+  { cat: 'finance',   ag: 'finance',    en: 'Summarize total fee collection and pending dues',           hi: 'कुल फीस वसूली और बकाया का सारांश बताओ' },
+  { cat: 'admin',     ag: 'admission',  en: 'Share Bihar school admission document checklist',           hi: 'बिहार स्कूल एडमिशन के ज़रूरी दस्तावेज़ की सूची बताओ' },
+  { cat: 'admin',     ag: 'timetable',  en: 'Check timetable for any teacher slot conflicts',            hi: 'टाइमटेबल में किसी टीचर के पीरियड टकराव की जांच करो' }
+];
+
+var AI_PROMPT_CATEGORIES = [
+  { id: 'notices',  ic: '📢', en: 'Notices & Circulars', hi: 'नोटिस और सूचनाएँ' },
+  { id: 'teaching', ic: '👩‍🏫', en: 'Teaching & Exams',    hi: 'पढ़ाई और परीक्षा' },
+  { id: 'finance',  ic: '💰', en: 'Fees & Finance',      hi: 'फीस और हिसाब' },
+  { id: 'admin',    ic: '🏛️', en: 'Principal & Admin',   hi: 'प्रिंसिपल व एडमिन' }
 ];
 
 var aiState = {
@@ -27,6 +39,12 @@ var aiState = {
   sending: false,
   loadedKey: '',
   loadingDash: false,
+  listening: false,
+  voiceLang: 'hi-IN',
+  voiceLangSet: false,
+  interimText: '',
+  autoSpeak: false,
+  speakingIdx: -1,
   messages: [],
   tasks: [],
   approvals: [],
@@ -34,6 +52,8 @@ var aiState = {
   history: [],
   usage: { monthCount: 0, cap: 500, estCostUsd: 0 }
 };
+
+var _aiRecognition = null;
 
 function aiAllowedAgents() {
   var r = (typeof state !== 'undefined' && state.role) || '';
@@ -70,6 +90,7 @@ function aiSetTab(tab) {
 }
 
 function aiNewChat() {
+  aiStopSpeak();
   aiState.conversationId = '';
   aiState.messages = [];
   aiState.tab = 'chat';
@@ -86,13 +107,7 @@ function aiPickAgent(agentId) {
 
 function aiQuickPrompt(promptText, agentId) {
   if (agentId) aiState.agent = agentId;
-  aiState.tab = 'chat';
-  if (typeof renderPage === 'function') renderPage();
-  var inp = $('aiChatInput');
-  if (inp) {
-    inp.value = promptText;
-    aiSendChat(null);
-  }
+  aiSubmitPrompt(promptText);
 }
 
 function aiQuickPromptIdx(idx) {
@@ -100,6 +115,184 @@ function aiQuickPromptIdx(idx) {
   if (!q) return;
   var hi = typeof state !== 'undefined' && state.lang === 'hi';
   aiQuickPrompt(hi ? q.hi : q.en, q.ag);
+}
+
+function aiSubmitOmni(e) {
+  if (e && e.preventDefault) e.preventDefault();
+  var inp = $('aiOmniInput');
+  var txt = inp ? inp.value.trim() : '';
+  if (!txt) return false;
+  if (inp) inp.value = '';
+  aiState.agent = 'auto';
+  aiSubmitPrompt(txt);
+  return false;
+}
+
+function aiSubmitPrompt(promptText) {
+  var msg = String(promptText || '').trim();
+  if (!msg || aiState.sending) return false;
+  aiState.tab = 'chat';
+  if (typeof renderPage === 'function') renderPage();
+  var inp = $('aiChatInput');
+  if (inp) {
+    inp.value = msg;
+    aiSendChat(null);
+  }
+  return false;
+}
+
+// ---- Web Speech API Voice Input (hi-IN / en-IN) & Read-Aloud TTS (100% Free, Zero API Cost) ----
+function aiGetVoiceLang() {
+  if (!aiState.voiceLangSet && typeof state !== 'undefined' && state && state.lang) {
+    aiState.voiceLang = state.lang === 'hi' ? 'hi-IN' : 'en-IN';
+  }
+  return aiState.voiceLang || 'hi-IN';
+}
+
+function aiToggleVoiceLang() {
+  aiState.voiceLangSet = true;
+  aiState.voiceLang = aiGetVoiceLang() === 'hi-IN' ? 'en-IN' : 'hi-IN';
+  try { if (typeof renderPage === 'function') renderPage(); } catch (e) {}
+}
+
+function aiToggleAutoSpeak() {
+  aiState.autoSpeak = !aiState.autoSpeak;
+  if (!aiState.autoSpeak) aiStopSpeak();
+  try { if (typeof renderPage === 'function') renderPage(); } catch (e) {}
+}
+
+function aiStopVoice() {
+  aiState.listening = false;
+  aiState.interimText = '';
+  try {
+    if (_aiRecognition) { _aiRecognition.onend = null; _aiRecognition.stop(); }
+  } catch (e) {}
+  _aiRecognition = null;
+}
+
+function aiToggleVoice(targetInputId) {
+  var hi = typeof state !== 'undefined' && state.lang === 'hi';
+  if (aiState.listening) {
+    aiStopVoice();
+    if (typeof renderPage === 'function') renderPage();
+    return;
+  }
+  var SR = (typeof window !== 'undefined') && (window.SpeechRecognition || window.webkitSpeechRecognition);
+  if (!SR) {
+    if (typeof toast === 'function') {
+      toast(hi ? 'इस ब्राउज़र में वॉइस इनपुट उपलब्ध नहीं है — कृपया टाइप करके पूछें।' : 'Voice input is not supported in this browser — please type your command.');
+    }
+    return;
+  }
+  aiStopSpeak();
+  try {
+    var rec = new SR();
+    _aiRecognition = rec;
+    rec.lang = aiGetVoiceLang();
+    rec.interimResults = true;
+    rec.continuous = false;
+    rec.maxAlternatives = 1;
+
+    var finalTranscript = '';
+    aiState.listening = true;
+    aiState.interimText = '';
+    if (typeof renderPage === 'function') renderPage();
+
+    rec.onresult = function (ev) {
+      var interim = '';
+      for (var i = ev.resultIndex; i < ev.results.length; i++) {
+        var piece = (ev.results[i][0] && ev.results[i][0].transcript) || '';
+        if (ev.results[i].isFinal) finalTranscript += piece + ' ';
+        else interim += piece;
+      }
+      var liveText = (finalTranscript + interim).trim();
+      aiState.interimText = liveText;
+      var el = $(targetInputId || 'aiChatInput') || $('aiOmniInput');
+      if (el) el.value = liveText;
+      var stEl = $('aiVoiceStatusText');
+      if (stEl) stEl.textContent = liveText || (hi ? 'सुन रहा है… बोलिए' : 'Listening… speak now');
+    };
+
+    rec.onerror = function (ev) {
+      var code = ev && ev.error ? ev.error : 'error';
+      aiStopVoice();
+      if (typeof renderPage === 'function') renderPage();
+      if (code !== 'aborted' && typeof toast === 'function') {
+        toast(code === 'not-allowed'
+          ? (hi ? 'कृपया ब्राउज़र में माइक (Microphone) की अनुमति दें।' : 'Please allow Microphone permission in your browser.')
+          : (hi ? 'आवाज़ साफ़ नहीं सुनी गई — कृपया दोबारा बोलें।' : 'Could not hear clearly — please try again.'));
+      }
+    };
+
+    rec.onend = function () {
+      var spoken = (finalTranscript || aiState.interimText || '').trim();
+      aiStopVoice();
+      if (spoken) {
+        aiSubmitPrompt(spoken);
+      } else if (typeof renderPage === 'function') {
+        renderPage();
+      }
+    };
+
+    rec.start();
+  } catch (eStart) {
+    aiStopVoice();
+    if (typeof renderPage === 'function') renderPage();
+    if (typeof toast === 'function') toast(hi ? 'माइक शुरू नहीं हो सका।' : 'Could not start microphone.');
+  }
+}
+
+function aiStopSpeak() {
+  aiState.speakingIdx = -1;
+  try {
+    if (typeof window !== 'undefined' && window.speechSynthesis) window.speechSynthesis.cancel();
+  } catch (e) {}
+}
+
+function aiSpeakMsg(idx) {
+  var hi = typeof state !== 'undefined' && state.lang === 'hi';
+  if (typeof window === 'undefined' || !window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') {
+    if (typeof toast === 'function') toast(hi ? 'इस ब्राउज़र में स्पीकर (Read Aloud) उपलब्ध नहीं है।' : 'Read-aloud speech is not supported in this browser.');
+    return;
+  }
+  if (aiState.speakingIdx === idx) {
+    aiStopSpeak();
+    if (typeof renderPage === 'function') renderPage();
+    return;
+  }
+  var ms = aiState.messages[idx];
+  if (!ms || !ms.content) return;
+  aiStopSpeak();
+  var plain = String(ms.content).replace(/[*#`•_>-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!plain) return;
+  try {
+    var ut = new SpeechSynthesisUtterance(plain.slice(0, 1800));
+    ut.lang = /[\u0900-\u097F]/.test(plain) ? 'hi-IN' : 'en-IN';
+    ut.rate = 1.0;
+    aiState.speakingIdx = idx;
+    ut.onend = function () { aiState.speakingIdx = -1; if (typeof renderPage === 'function') renderPage(); };
+    ut.onerror = function () { aiState.speakingIdx = -1; if (typeof renderPage === 'function') renderPage(); };
+    window.speechSynthesis.speak(ut);
+    if (typeof renderPage === 'function') renderPage();
+  } catch (eSp) {
+    aiState.speakingIdx = -1;
+  }
+}
+
+function aiCopyMsg(idx) {
+  var hi = typeof state !== 'undefined' && state.lang === 'hi';
+  var ms = aiState.messages[idx];
+  if (!ms || !ms.content) return;
+  var txt = String(ms.content);
+  try {
+    if (navigator && navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(function () {
+        if (typeof toast === 'function') toast(hi ? '✓ कॉपी हो गया' : '✓ Copied to clipboard');
+      }).catch(function () {});
+      return;
+    }
+  } catch (e) {}
+  if (typeof toast === 'function') toast(hi ? 'कॉपी उपलब्ध नहीं है' : 'Clipboard unavailable');
 }
 
 function aiForceRefreshSchoolToken() {
@@ -263,6 +456,9 @@ function aiSendChat(e) {
         content: r.data.reply || '',
         stagedApproval: r.data.stagedApproval || null
       });
+      if (typeof renderPage === 'function') renderPage();
+      aiScrollChatBottom(true);
+      if (aiState.autoSpeak) aiSpeakMsg(aiState.messages.length - 1);
     } else {
       var errCode = (r.data && r.data.error) || ('HTTP ' + r.status);
       var needRelogin = (errCode === 'session_expired_relogin' || errCode === 'unauthorized' || errCode === 'no_active_cloud_session');
@@ -272,9 +468,9 @@ function aiSendChat(e) {
         content: aiFriendlyError(errCode),
         reloginBtn: needRelogin
       });
+      if (typeof renderPage === 'function') renderPage();
+      aiScrollChatBottom(true);
     }
-    if (typeof renderPage === 'function') renderPage();
-    aiScrollChatBottom(true);
   }).catch(function () {
     aiState.sending = false;
     var hi = typeof state !== 'undefined' && state.lang === 'hi';
@@ -442,6 +638,19 @@ function aiRenderStagedApprovalBox(ap, hi) {
   return '<div class="notice mt-10"><div class="head-row"><b>🛡️ ' + esc(ap.preview_summary || ap.action_type || 'Proposed Action') + '</b><span class="badge ' + badge + '">' + esc(st) + '</span></div>' + btns + '</div>';
 }
 
+function aiVoiceControlsHtml(inputId, hi) {
+  var vLang = aiGetVoiceLang();
+  var micLbl = aiState.listening ? (hi ? '⏹ रोकें' : '⏹ Stop') : (hi ? '🎤 बोलें' : '🎤 Speak');
+  var langLbl = vLang === 'hi-IN' ? '🇮🇳 हिंदी' : '🇬🇧 EN';
+  return '<button type="button" class="ai-mic-btn' + (aiState.listening ? ' listening' : '') + '" onclick="aiToggleVoice(\'' + inputId + '\')" title="' + (hi ? 'बोलकर पूछें' : 'Speak your command') + '">' + micLbl + '</button>' +
+    '<button type="button" class="ai-voice-lang" onclick="aiToggleVoiceLang()" title="' + (hi ? 'वॉइस भाषा बदलें' : 'Switch voice language') + '">' + langLbl + '</button>';
+}
+
+function aiVoiceStatusHtml(hi) {
+  if (!aiState.listening) return '';
+  return '<div class="ai-voice-status"><span id="aiVoiceStatusText">🎙️ ' + esc(aiState.interimText || (hi ? 'सुन रहा है… हिंदी या अंग्रेज़ी में बोलिए' : 'Listening… speak in Hindi or English')) + '</span><button type="button" class="ai-mini-btn" onclick="aiToggleVoice()">✕</button></div>';
+}
+
 function aiCenterPage() {
   aiEnsureLoaded();
   var hi = typeof state !== 'undefined' && state.lang === 'hi';
@@ -449,68 +658,96 @@ function aiCenterPage() {
   var m = aiRealSchoolMetrics();
   var pendApprCount = (aiState.approvals || []).filter(function (a) { return a.status === 'pending'; }).length;
   var tabs = [
-    ['overview',  hi ? 'कमांड सेंटर' : 'Command Center'],
-    ['chat',      hi ? 'AI चैट' : 'AI Chat'],
-    ['agents',    hi ? 'एजेंट डायरेक्टरी' : 'Agent Directory'],
-    ['insights',  hi ? 'AI इनसाइट्स' : 'AI Insights'],
-    ['tasks',     hi ? 'AI टास्क्स' : 'AI Tasks'],
-    ['approvals', (hi ? 'पेंडिंग अप्रूवल' : 'Pending Approvals') + (pendApprCount ? ' (' + pendApprCount + ')' : '')],
-    ['knowledge', hi ? 'नॉलेज बेस' : 'Knowledge Base'],
-    ['history',   hi ? 'हिस्ट्री' : 'History'],
-    ['settings',  hi ? 'यूज़ेज व सेटिंग्स' : 'Usage & Settings']
+    ['overview',  '🏠 ' + (hi ? 'होम हब' : 'Command Center')],
+    ['chat',      '💬 ' + (hi ? 'AI चैट' : 'AI Chat')],
+    ['approvals', '🛡️ ' + (hi ? 'अप्रूवल' : 'Approvals') + (pendApprCount ? ' (' + pendApprCount + ')' : '')],
+    ['knowledge', '📚 ' + (hi ? 'नॉलेज बेस' : 'Knowledge')],
+    ['agents',    '🤖 ' + (hi ? 'एजेंट्स' : 'Agents')],
+    ['insights',  '📊 ' + (hi ? 'इनसाइट्स' : 'Insights')],
+    ['tasks',     '✅ ' + (hi ? 'टास्क्स' : 'Tasks')],
+    ['history',   '🕘 ' + (hi ? 'हिस्ट्री' : 'History')],
+    ['settings',  '⚙️ ' + (hi ? 'सेटिंग्स' : 'Settings')]
   ];
   var tabBar = '<div class="tabs mb-12">' + tabs.map(function (tb) {
     return '<button type="button" class="tab-btn' + (aiState.tab === tb[0] ? ' on' : '') + '" onclick="aiSetTab(\'' + tb[0] + '\')">' + esc(tb[1]) + '</button>';
   }).join('') + '</div>';
 
-  var hero = '<div class="ai-hero"><div><span class="ai-badge">✨ ENTERPRISE AI OS</span><h2>' + (hi ? 'School Saathi AI कमांड सेंटर' : 'School Saathi AI Command Center') + '</h2>' +
-    '<p>' + (hi ? 'हिंदी और अंग्रेज़ी में सुरक्षित, रोल-आधारित 8 AI एजेंट्स — हर बदलाव के लिए एडमिन अप्रूवल अनिवार्य।' : 'Secure, role-isolated 8-agent AI assistant in Hindi & English — explicit approval required for all write actions.') + '</p></div>' +
-    '<button type="button" class="btn ai-gold-btn" onclick="aiSetTab(\'chat\')">💬 ' + (hi ? 'AI चैट खोलें' : 'Open AI Chat') + '</button></div>';
+  var hero = '<div class="ai-hero"><div><span class="ai-badge">✨ ENTERPRISE AI OS • VOICE + TEXT</span><h2>' + (hi ? 'School Saathi AI कमांड सेंटर' : 'School Saathi AI Command Center') + '</h2>' +
+    '<p>' + (hi ? 'एक ही जगह से बोलकर (🎤 हिंदी/अंग्रेज़ी) या लिखकर कोई भी स्कूल काम करवाएँ — हर बदलाव आपकी अनुमति से ही लागू होगा।' : 'Speak (🎤 Hindi/English) or type from one place to run any school task — every write action requires your explicit approval.') + '</p></div>' +
+    '<div class="toolbar"><button type="button" class="btn ai-gold-btn" onclick="aiToggleVoice(\'aiOmniInput\')">🎤 ' + (hi ? 'बोलकर पूछें' : 'Speak Command') + '</button>' +
+    '<button type="button" class="btn ghost" style="color:#fff;border-color:rgba(255,255,255,.35)" onclick="aiSetTab(\'chat\')">💬 ' + (hi ? 'चैट खोलें' : 'Open Chat') + '</button></div></div>';
 
   var content = '';
   if (aiState.tab === 'overview') {
-    var quickHtml = [];
-    AI_QUICK_PROMPTS.forEach(function (q, idx) {
-      if (allowed.some(function (a) { return a.id === q.ag; })) {
-        var txt = hi ? q.hi : q.en;
-        quickHtml.push('<button type="button" class="ai-prompt-chip" onclick="aiQuickPromptIdx(' + idx + ')">✨ ' + esc(txt) + '</button>');
-      }
-    });
+    var omniCard = '<div class="ai-omni-card">' +
+      '<div class="ai-omni-head"><div class="ai-omni-title">🎙️ ' + (hi ? 'एक ही जगह से बोलें या टाइप करें' : 'Speak or Type Anything — All Agents Auto-Routed') + '</div>' +
+      '<button type="button" class="ai-mini-btn" onclick="aiToggleAutoSpeak()">' + (aiState.autoSpeak ? '🔊 ' + (hi ? 'ऑटो-स्पीक चालू' : 'Auto-Speak ON') : '🔇 ' + (hi ? 'ऑटो-स्पीक बंद' : 'Auto-Speak OFF')) + '</button></div>' +
+      '<form class="ai-omni-form" onsubmit="return aiSubmitOmni(event)">' +
+        aiVoiceControlsHtml('aiOmniInput', hi) +
+        '<input id="aiOmniInput" type="text" placeholder="' + (hi ? 'जैसे: "कल शीतकालीन अवकाश का नोटिस लिखो" या "कक्षा 8 के 10 MCQ बनाओ"…' : 'e.g. "Draft a winter holiday notice in Hindi & English" or "Give today\'s briefing"…') + '">' +
+        '<button type="submit" class="btn ai-gold-btn">✨ ' + (hi ? 'पूछें' : 'Ask AI') + '</button>' +
+      '</form>' +
+      aiVoiceStatusHtml(hi) +
+    '</div>';
 
-    content = '<div class="stats">' +
-      '<div class="stat"><div class="ic blue">🎒</div><div><div class="lbl">' + (hi ? 'नामांकित छात्र' : 'Enrolled Students') + '</div><div class="val">' + m.students + '</div></div></div>' +
-      '<div class="stat"><div class="ic green">💰</div><div><div class="lbl">' + (hi ? 'कुल फीस वसूली' : 'Fees Collected') + '</div><div class="val">' + (typeof inr === 'function' ? inr(m.collected) : '₹' + m.collected) + '</div></div></div>' +
-      '<div class="stat"><div class="ic orange">⏳</div><div><div class="lbl">' + (hi ? 'बकाया फीस' : 'Pending Dues') + '</div><div class="val">' + (typeof inr === 'function' ? inr(m.pending) : '₹' + m.pending) + '</div></div></div>' +
-      '<div class="stat"><div class="ic blue">🤖</div><div><div class="lbl">' + (hi ? 'उपलब्ध AI एजेंट' : 'Active AI Agents') + '</div><div class="val">' + allowed.length + ' / 8</div></div></div>' +
-    '</div>' +
-    '<div class="card"><h3>⚡ ' + (hi ? 'क्विक AI प्रॉम्प्ट्स' : 'Quick AI Prompts') + '</h3><p class="card-sub">' + (hi ? 'एक क्लिक में सही AI एजेंट से तुरंत जवाब पाएँ' : 'Run a role-authorized AI task in one click') + '</p>' +
-    '<div class="ai-prompt-grid">' +
-      (quickHtml.length ? quickHtml.join('') : '<button type="button" class="ai-prompt-chip" onclick="aiSetTab(\'chat\')">💬 ' + (hi ? 'अपने बच्चे की जानकारी पूछें' : 'Ask about your child\'s attendance & homework') + '</button>') +
-    '</div></div>';
+    var catCardsHtml = AI_PROMPT_CATEGORIES.map(function (cat) {
+      var items = [];
+      AI_QUICK_PROMPTS.forEach(function (q, idx) {
+        if (q.cat === cat.id && allowed.some(function (a) { return a.id === q.ag; })) {
+          var txt = hi ? q.hi : q.en;
+          items.push('<button type="button" class="ai-prompt-chip" onclick="aiQuickPromptIdx(' + idx + ')">✨ ' + esc(txt) + '</button>');
+        }
+      });
+      if (!items.length) return '';
+      return '<div class="ai-cat-card"><div class="ai-cat-title">' + cat.ic + ' ' + esc(hi ? cat.hi : cat.en) + '</div>' + items.join('') + '</div>';
+    }).filter(Boolean).join('');
+
+    var quickSection = catCardsHtml
+      ? '<div class="ai-cat-grid">' + catCardsHtml + '</div>'
+      : '<div class="card"><button type="button" class="ai-prompt-chip" onclick="aiSetTab(\'chat\')">💬 ' + (hi ? 'अपने बच्चे की उपस्थिति, होमवर्क और फीस के बारे में पूछें' : 'Ask about your child\'s attendance, homework & fees') + '</button></div>';
+
+    content = omniCard +
+      '<div class="stats">' +
+        '<div class="stat"><div class="ic blue">🎒</div><div><div class="lbl">' + (hi ? 'नामांकित छात्र' : 'Enrolled Students') + '</div><div class="val">' + m.students + '</div></div></div>' +
+        '<div class="stat"><div class="ic green">💰</div><div><div class="lbl">' + (hi ? 'कुल फीस वसूली' : 'Fees Collected') + '</div><div class="val">' + (typeof inr === 'function' ? inr(m.collected) : '₹' + m.collected) + '</div></div></div>' +
+        '<div class="stat"><div class="ic orange">⏳</div><div><div class="lbl">' + (hi ? 'बकाया फीस' : 'Pending Dues') + '</div><div class="val">' + (typeof inr === 'function' ? inr(m.pending) : '₹' + m.pending) + '</div></div></div>' +
+        '<div class="stat" style="cursor:pointer" onclick="aiSetTab(\'approvals\')"><div class="ic blue">🛡️</div><div><div class="lbl">' + (hi ? 'पेंडिंग अप्रूवल' : 'Pending Approvals') + '</div><div class="val">' + pendApprCount + '</div></div></div>' +
+      '</div>' +
+      quickSection;
   } else if (aiState.tab === 'chat') {
     var agentOpts = '<option value="auto"' + (aiState.agent === 'auto' ? ' selected' : '') + '>' + (hi ? '✨ ऑटो-रूट (सही एजेंट अपने-आप चुनें)' : '✨ Auto-Route (Orchestrator)') + '</option>' +
       allowed.map(function (a) {
         return '<option value="' + a.id + '"' + (aiState.agent === a.id ? ' selected' : '') + '>' + a.ic + ' ' + esc(hi ? a.hi : a.en) + '</option>';
       }).join('');
     var msgsHtml = aiState.messages.length
-      ? aiState.messages.map(function (ms) {
+      ? aiState.messages.map(function (ms, idx) {
           var isU = ms.sender === 'user';
           var relog = ms.reloginBtn && typeof logout === 'function'
             ? '<div class="mt-8"><button type="button" class="btn sm" onclick="logout()">🔑 ' + (hi ? 'फिर से लॉगिन करें' : 'Sign In Again') + '</button></div>'
             : '';
           var apprCard = (!isU && ms.stagedApproval) ? aiRenderStagedApprovalBox(ms.stagedApproval, hi) : '';
-          return '<div class="ai-msg ' + (isU ? 'user' : 'bot') + '"><div class="ai-msg-meta">' + (isU ? (hi ? 'आप' : 'You') : ('🤖 ' + esc(ms.agent || 'AI'))) + '</div><div class="ai-msg-body">' + aiRenderSafeMd(ms.content) + relog + apprCard + '</div></div>';
+          var actions = !isU && ms.agent !== 'system'
+            ? '<div class="ai-msg-actions">' +
+                '<button type="button" class="ai-mini-btn" onclick="aiSpeakMsg(' + idx + ')">' + (aiState.speakingIdx === idx ? '⏹ ' + (hi ? 'रोकें' : 'Stop') : '🔊 ' + (hi ? 'सुनें' : 'Listen')) + '</button>' +
+                '<button type="button" class="ai-mini-btn" onclick="aiCopyMsg(' + idx + ')">📋 ' + (hi ? 'कॉपी' : 'Copy') + '</button>' +
+              '</div>'
+            : '';
+          return '<div class="ai-msg ' + (isU ? 'user' : 'bot') + '"><div class="ai-msg-meta">' + (isU ? (hi ? 'आप' : 'You') : ('🤖 ' + esc(ms.agent || 'AI'))) + '</div><div class="ai-msg-body">' + aiRenderSafeMd(ms.content) + relog + apprCard + actions + '</div></div>';
         }).join('')
-      : '<div class="empty">' + (hi ? 'हिंदी या अंग्रेज़ी में अपना सवाल लिखें — जैसे "आज की रिपोर्ट दो" या "शीतकालीन अवकाश का नोटिस लिखो"। छात्रों का आधार/फ़ोन अपने-आप सुरक्षित रूप से छुपाया जाता है।' : 'Ask in Hindi or English — e.g. "Give today\'s school briefing" or "Draft a winter holiday notice in Hindi and English". Student PII is automatically redacted.') + '</div>';
-    content = '<div class="card"><div class="head-row"><h3>💬 ' + (hi ? 'AI चैट' : 'AI Chat') + '</h3>' +
-      '<div class="toolbar"><select aria-label="Select AI Agent" onchange="aiState.agent=this.value" style="max-width:220px">' + agentOpts + '</select>' +
+      : '<div class="empty">' + (hi ? '🎤 माइक दबाकर बोलें या नीचे लिखें — जैसे "आज की रिपोर्ट दो" या "शीतकालीन अवकाश का नोटिस लिखो"। छात्रों का आधार/फ़ोन अपने-आप सुरक्षित रहता है।' : 'Tap 🎤 Speak or type below — e.g. "Give today\'s school briefing" or "Draft a winter holiday notice in Hindi and English". Student PII is automatically redacted.') + '</div>';
+    content = '<div class="card"><div class="head-row"><h3>💬 ' + (hi ? 'AI चैट (वॉइस + टेक्स्ट)' : 'AI Chat (Voice + Text)') + '</h3>' +
+      '<div class="toolbar"><select aria-label="Select AI Agent" onchange="aiState.agent=this.value" style="max-width:210px">' + agentOpts + '</select>' +
+      '<button type="button" class="btn ghost sm" onclick="aiToggleAutoSpeak()">' + (aiState.autoSpeak ? '🔊 ON' : '🔇 OFF') + '</button>' +
       (aiState.messages.length ? '<button type="button" class="btn ghost sm" onclick="aiNewChat()">+ ' + (hi ? 'नई चैट' : 'New Chat') + '</button>' : '') +
       '</div></div>' +
       '<div class="ai-chat-box">' + msgsHtml + (aiState.sending ? '<div class="ai-msg bot"><div class="ai-msg-body">⏳ ' + (hi ? 'सोच रहा है…' : 'Thinking…') + '</div></div>' : '') + '</div>' +
       '<form class="ai-chat-form" onsubmit="return aiSendChat(event)">' +
-        '<input id="aiChatInput" type="text" placeholder="' + (hi ? 'हिंदी या अंग्रेज़ी में पूछें…' : 'Ask in Hindi or English…') + '" ' + (aiState.sending ? 'disabled' : '') + '>' +
+        aiVoiceControlsHtml('aiChatInput', hi) +
+        '<input id="aiChatInput" type="text" placeholder="' + (hi ? 'बोलें या हिंदी/अंग्रेज़ी में पूछें…' : 'Speak or type in Hindi / English…') + '" ' + (aiState.sending ? 'disabled' : '') + '>' +
         '<button type="submit" class="btn" ' + (aiState.sending ? 'disabled' : '') + '>' + (hi ? 'भेजें' : 'Send') + '</button>' +
-      '</form></div>';
+      '</form>' +
+      aiVoiceStatusHtml(hi) +
+    '</div>';
   } else if (aiState.tab === 'agents') {
     content = '<div class="ai-agent-grid">' + AI_AGENTS_META.map(function (a) {
       var ok = allowed.some(function (x) { return x.id === a.id; });
@@ -581,6 +818,7 @@ function aiCenterPage() {
     content = '<div class="card"><div class="head-row"><h3>⚙️ ' + (hi ? 'AI यूज़ेज और सुरक्षा सेटिंग्स' : 'AI Usage & Security Settings') + '</h3><button type="button" class="btn ghost sm" onclick="aiRefreshDashboard()">↻ ' + (hi ? 'रिफ्रेश' : 'Refresh') + '</button></div>' +
       '<div class="kv"><b>' + (hi ? 'मासिक उपयोग' : 'Monthly Requests') + '</b><span>' + aiState.usage.monthCount + ' / ' + aiState.usage.cap + '</span></div>' +
       '<div class="kv"><b>' + (hi ? 'अनुमानित लागत (USD)' : 'Estimated Cost (USD)') + '</b><span>$' + Number(aiState.usage.estCostUsd || 0).toFixed(4) + '</span></div>' +
+      '<div class="kv"><b>' + (hi ? 'वॉइस इनपुट भाषा' : 'Voice Input Language') + '</b><span>' + (aiGetVoiceLang() === 'hi-IN' ? '🇮🇳 Hindi (hi-IN)' : '🇬🇧 English (en-IN)') + '</span></div>' +
       '<div class="kv"><b>' + (hi ? 'PII सुरक्षा (Redaction)' : 'PII Redaction') + '</b><span><span class="badge green">' + (hi ? 'सक्रिय (आधार/फ़ोन सुरक्षित)' : 'Active (Aadhaar/Phone stripped)') + '</span></span></div>' +
       '<div class="kv"><b>' + (hi ? 'API कुंजी सुरक्षा' : 'API Key Storage') + '</b><span>' + (hi ? 'केवल सर्वर-साइड Supabase Secret' : 'Server-side Supabase Secrets only') + '</span></div>' +
       '<div class="kv"><b>' + (hi ? 'अप्रूवल सुरक्षा' : 'Write Protection') + '</b><span>' + (hi ? 'हर संवेदनशील कार्य के लिए मानव अनुमोदन अनिवार्य' : 'Explicit approval required for all write actions') + '</span></div>' +
