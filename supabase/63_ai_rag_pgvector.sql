@@ -85,4 +85,4 @@ as $$
   limit greatest(1, least(coalesce(p_limit, 5), 10));
 $$;
 
-revoke all on function public.ss_ai_search_chunks(uuid, vector, text[], integer) from public, anon, authenticated;
+revoke all on function public.ss_ai_search_chunks(uuid, vector(768), text[], integer) from public, anon, authenticated;

@@ -22,14 +22,16 @@ import { createAppContext } from '../harness.mjs';
 // tt: 'timetable' added for school, teacher, student, principal and
 // parent (read-only for principal/student/parent) in the same commit
 // that added the view — the pin moves with the feature, never silently.
+// v179: 'ai' (AI Command Center) added for school, teacher, principal,
+// accountant, staff, and parent (role-scoped server-side in _shared/auth.ts).
 const EXPECTED_PERMS = {
-  school: ['dashboard', 'students', 'teachers', 'staff', 'classes', 'admissions', 'attendance', 'fees', 'exams', 'homework', 'timetable', 'notices', 'reports', 'activityLog', 'settings'],
-  teacher: ['dashboard', 'students', 'attendance', 'exams', 'homework', 'timetable', 'notices'],
+  school: ['dashboard', 'ai', 'students', 'teachers', 'staff', 'classes', 'admissions', 'attendance', 'fees', 'exams', 'homework', 'timetable', 'notices', 'reports', 'activityLog', 'settings'],
+  teacher: ['dashboard', 'ai', 'students', 'attendance', 'exams', 'homework', 'timetable', 'notices'],
   student: ['dashboard', 'attendance', 'fees', 'results', 'homework', 'timetable', 'notices'],
-  principal: ['dashboard', 'students', 'teachers', 'attendance', 'fees', 'exams', 'homework', 'timetable', 'notices', 'reports', 'activityLog'], // v129: the principal may open the read-only Activity Log
-  accountant: ['dashboard', 'fees', 'reports', 'notices'],
-  staff: ['dashboard', 'attendance', 'homework', 'notices'],
-  parent: ['dashboard', 'attendance', 'fees', 'results', 'homework', 'timetable', 'notices'],
+  principal: ['dashboard', 'ai', 'students', 'teachers', 'attendance', 'fees', 'exams', 'homework', 'timetable', 'notices', 'reports', 'activityLog'], // v129: the principal may open the read-only Activity Log
+  accountant: ['dashboard', 'ai', 'fees', 'reports', 'notices'],
+  staff: ['dashboard', 'ai', 'attendance', 'homework', 'notices'],
+  parent: ['dashboard', 'ai', 'attendance', 'fees', 'results', 'homework', 'timetable', 'notices'],
   superadmin: ['dashboard', 'schools', 'notices'],
 };
 

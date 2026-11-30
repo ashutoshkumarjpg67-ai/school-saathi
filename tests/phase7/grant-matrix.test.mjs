@@ -47,13 +47,13 @@ function buildGrantMatrix() {
   };
   const normKey = (name, sig) => name.toLowerCase() + normSig(sig);
   const events = [];
-  for (const m of all.matchAll(/create or replace function\s+(public\.)?([a-z_0-9]+)\s*(\([^)]*\))/gi)) {
+  for (const m of all.matchAll(/create or replace function\s+(public\.)?([a-z_0-9]+)\s*(\((?:[^()]|\([^)]*\))*\))/gi)) {
     events.push({ i: m.index, kind: 'create', k: normKey(m[2], m[3]) });
   }
-  for (const m of all.matchAll(/drop function if exists\s+(public\.)?([a-z_0-9]+)\s*(\([^)]*\))/gi)) {
+  for (const m of all.matchAll(/drop function if exists\s+(public\.)?([a-z_0-9]+)\s*(\((?:[^()]|\([^)]*\))*\))/gi)) {
     events.push({ i: m.index, kind: 'drop', k: normKey(m[2], m[3]) });
   }
-  for (const m of all.matchAll(/(grant|revoke)\s+(execute|all)\s+on function\s+(public\.)?([a-z_0-9]+)\s*(\([^)]*\))\s+(to|from)\s+([a-z, ]+?);/gi)) {
+  for (const m of all.matchAll(/(grant|revoke)\s+(execute|all)\s+on function\s+(public\.)?([a-z_0-9]+)\s*(\((?:[^()]|\([^)]*\))*\))\s+(to|from)\s+([a-z, ]+?);/gi)) {
     events.push({ i: m.index, kind: m[1].toLowerCase(), k: normKey(m[4], m[5]), roles: m[7] });
   }
   events.sort((a, b) => a.i - b.i);

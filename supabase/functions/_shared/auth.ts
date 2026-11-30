@@ -19,6 +19,12 @@ export interface AuthContext {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+async function sha256Hex(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export function createServiceClient() {
   const url = Deno.env.get('SUPABASE_URL') || '';
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
@@ -39,9 +45,8 @@ export async function resolveAuthContext(req: Request): Promise<AuthContext | nu
     if (sessionRole === 'teacher') {
       const { data: sess } = await admin
         .from('ss_teacher_sessions')
-        .select('school_id, teacher_id, expires_at, revoked')
+        .select('school_id, teacher_id, expires_at')
         .eq('token', sessionToken)
-        .eq('revoked', false)
         .gt('expires_at', nowIso)
         .maybeSingle();
       if (!sess) return null;
@@ -64,9 +69,8 @@ export async function resolveAuthContext(req: Request): Promise<AuthContext | nu
     if (sessionRole === 'staff' || sessionRole === 'principal' || sessionRole === 'accountant') {
       const { data: sess } = await admin
         .from('ss_staff_sessions')
-        .select('school_id, staff_id, expires_at, revoked')
+        .select('school_id, staff_id, expires_at')
         .eq('token', sessionToken)
-        .eq('revoked', false)
         .gt('expires_at', nowIso)
         .maybeSingle();
       if (!sess) return null;
@@ -88,11 +92,11 @@ export async function resolveAuthContext(req: Request): Promise<AuthContext | nu
     }
 
     if (sessionRole === 'parent') {
+      const tokenHash = await sha256Hex(sessionToken.toLowerCase());
       const { data: sess } = await admin
         .from('ss_parent_sessions')
-        .select('school_id, student_id, expires_at, revoked')
-        .eq('token', sessionToken)
-        .eq('revoked', false)
+        .select('school_id, student_id, expires_at')
+        .eq('token_hash', tokenHash)
         .gt('expires_at', nowIso)
         .maybeSingle();
       if (!sess) return null;
@@ -126,7 +130,7 @@ export async function resolveAuthContext(req: Request): Promise<AuthContext | nu
   const { data: sch } = await admin
     .from('ss_schools')
     .select('id, name, principal')
-    .eq('owner_uid', uid)
+    .eq('owner_id', uid)
     .maybeSingle();
 
   if (sch) {
