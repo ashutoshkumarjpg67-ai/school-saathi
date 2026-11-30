@@ -35,7 +35,7 @@
 'use strict';
 
 /* ================= constants ================= */
-var APP_VERSION = 178;
+var APP_VERSION = 179;
 var DB_KEY = 'schoolSaathiDBv1';
 var SESSION_KEY = 'schoolSaathiSession';
 var SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // Phase 1 (CR-1/H-1): absolute max age of a local session — 30 days from the interactive login.
@@ -7941,7 +7941,7 @@ function logoutClear() {
 
 var NAV = {
   school: [
-    ['dashboard', '🏠', 'dashboard'], ['students', '🎒', 'students'], ['teachers', '👩‍🏫', 'teachers'], ['staff', '👔', 'staff'], ['classes', '🏫', 'classes'], ['admissions', '📋', 'admissions'], ['attendance', '✅', 'attendance'],
+    ['dashboard', '🏠', 'dashboard'], ['ai', '✨', 'ai'], ['students', '🎒', 'students'], ['teachers', '👩‍🏫', 'teachers'], ['staff', '👔', 'staff'], ['classes', '🏫', 'classes'], ['admissions', '📋', 'admissions'], ['attendance', '✅', 'attendance'],
     ['fees', '💰', 'fees'], ['exams', '📝', 'exams'], ['homework', '📚', 'homework'], ['timetable', '🗓️', 'timetable'],
     ['notices', '📢', 'notices'], ['reports', '📄', 'reports'], ['activityLog', '📜', 'activityLog'], ['settings', '⚙️', 'settings']
   ],
@@ -7949,24 +7949,24 @@ var NAV = {
     ['dashboard', '🏠', 'dashboard'], ['attendance', '✅', 'attendance'], ['fees', '💰', 'fees'], ['results', '📊', 'results'], ['homework', '📚', 'homework'], ['timetable', '🗓️', 'timetable'], ['notices', '📢', 'notices']
   ],
   teacher: [
-    ['dashboard', '🏠', 'dashboard'], ['students', '🎒', 'students'], ['attendance', '✅', 'attendance'], ['exams', '📝', 'exams'], ['homework', '📚', 'homework'], ['timetable', '🗓️', 'timetable'], ['notices', '📢', 'notices']
+    ['dashboard', '🏠', 'dashboard'], ['ai', '✨', 'ai'], ['students', '🎒', 'students'], ['attendance', '✅', 'attendance'], ['exams', '📝', 'exams'], ['homework', '📚', 'homework'], ['timetable', '🗓️', 'timetable'], ['notices', '📢', 'notices']
   ],
   // v85 (Phase 4): the five new roles. Each starts with dashboard +
   // notices only; their own views land in their step (parent v86,
   // principal v87, accountant v88, staff v89, superadmin v90). The
   // NAV is the visible menu; PERMS below is the enforcement.
   principal: [
-    ['dashboard', '🏠', 'dashboard'], ['students', '🎒', 'students'], ['teachers', '👩‍🏫', 'teachers'], ['attendance', '✅', 'attendance'],
+    ['dashboard', '🏠', 'dashboard'], ['ai', '✨', 'ai'], ['students', '🎒', 'students'], ['teachers', '👩‍🏫', 'teachers'], ['attendance', '✅', 'attendance'],
     ['fees', '💰', 'fees'], ['exams', '📝', 'exams'], ['homework', '📚', 'homework'], ['timetable', '🗓️', 'timetable'], ['notices', '📢', 'notices'], ['reports', '📄', 'reports'], ['activityLog', '📜', 'activityLog']
   ],
   accountant: [
-    ['dashboard', '🏠', 'dashboard'], ['fees', '💰', 'fees'], ['reports', '📄', 'reports'], ['notices', '📢', 'notices'] // v92: fees-focused nav — no students, no settings
+    ['dashboard', '🏠', 'dashboard'], ['ai', '✨', 'ai'], ['fees', '💰', 'fees'], ['reports', '📄', 'reports'], ['notices', '📢', 'notices'] // v92: fees-focused nav — no students, no settings
   ],
   staff: [
-    ['dashboard', '🏠', 'dashboard'], ['attendance', '✅', 'attendance'], ['homework', '📚', 'homework'], ['notices', '📢', 'notices'] // v93: attendance + homework for their own classes only
+    ['dashboard', '🏠', 'dashboard'], ['ai', '✨', 'ai'], ['attendance', '✅', 'attendance'], ['homework', '📚', 'homework'], ['notices', '📢', 'notices'] // v93: attendance + homework for their own classes only
   ],
   parent: [
-    ['dashboard', '🏠', 'dashboard'], ['attendance', '✅', 'attendance'], ['fees', '💰', 'fees'], ['results', '📊', 'results'], ['homework', '📚', 'homework'], ['timetable', '🗓️', 'timetable'], ['notices', '📢', 'notices']
+    ['dashboard', '🏠', 'dashboard'], ['ai', '✨', 'ai'], ['attendance', '✅', 'attendance'], ['fees', '💰', 'fees'], ['results', '📊', 'results'], ['homework', '📚', 'homework'], ['timetable', '🗓️', 'timetable'], ['notices', '📢', 'notices']
   ],
   superadmin: [
     ['dashboard', '🏠', 'dashboard'], ['schools', '🏫', 'schools'], ['notices', '📢', 'notices'] // v94: the schools list is the super admin's first real module
@@ -7978,13 +7978,13 @@ var NAV = {
 // exactly their current views; the five new roles start with dashboard
 // + notices and grow in their own step.
 var PERMS = {
-  school: ['dashboard', 'students', 'teachers', 'staff', 'classes', 'admissions', 'attendance', 'fees', 'exams', 'homework', 'timetable', 'notices', 'reports', 'activityLog', 'settings'], // v90: the school admin manages staff accounts here
-  teacher: ['dashboard', 'students', 'attendance', 'exams', 'homework', 'timetable', 'notices'],
+  school: ['dashboard', 'ai', 'students', 'teachers', 'staff', 'classes', 'admissions', 'attendance', 'fees', 'exams', 'homework', 'timetable', 'notices', 'reports', 'activityLog', 'settings'], // v90: the school admin manages staff accounts here
+  teacher: ['dashboard', 'ai', 'students', 'attendance', 'exams', 'homework', 'timetable', 'notices'],
   student: ['dashboard', 'attendance', 'fees', 'results', 'homework', 'timetable', 'notices'],
-  principal: ['dashboard', 'students', 'teachers', 'attendance', 'fees', 'exams', 'homework', 'timetable', 'notices', 'reports', 'activityLog'], // v88: the principal oversees the whole school, read-only; v129: the Activity Log is read-only, so the principal may open it too
-  accountant: ['dashboard', 'fees', 'reports', 'notices'], // v92: the accountant works fees + reports (receipts ride the fees page)
-  staff: ['dashboard', 'attendance', 'homework', 'notices'], // v93: a staff member works attendance + homework for their own classes
-  parent: ['dashboard', 'attendance', 'fees', 'results', 'homework', 'timetable', 'notices'], // v86: the parent portal reuses the student views, view-only
+  principal: ['dashboard', 'ai', 'students', 'teachers', 'attendance', 'fees', 'exams', 'homework', 'timetable', 'notices', 'reports', 'activityLog'], // v88: the principal oversees the whole school, read-only; v129: the Activity Log is read-only, so the principal may open it too
+  accountant: ['dashboard', 'ai', 'fees', 'reports', 'notices'], // v92: the accountant works fees + reports (receipts ride the fees page)
+  staff: ['dashboard', 'ai', 'attendance', 'homework', 'notices'], // v93: a staff member works attendance + homework for their own classes
+  parent: ['dashboard', 'ai', 'attendance', 'fees', 'results', 'homework', 'timetable', 'notices'], // v86: the parent portal reuses the student views, view-only
   superadmin: ['dashboard', 'schools', 'notices'], // v94: the super admin's first UI — the schools list
 };
 function canAccessView(role, view) {
@@ -7994,6 +7994,7 @@ function canAccessView(role, view) {
 function isPrincipal() { return state.role === 'principal'; } // v88: the Principal is read-only — they view the whole school but change nothing
 var VIEW_TITLES = {
   dashboard: ['Dashboard', ''],
+  ai: ['AI Command Center', 'Enterprise AI Assistant'],
   settings: ['Settings', 'School settings'], reports: ['Reports', 'Download CSV reports'],
   activityLog: ['Activity Log', 'Full audit history'], teachers: ['Teachers', 'Teacher accounts & classes'],
   staff: ['Staff', 'Principal, Accountant & Staff accounts'], // v90 (Phase 4): the school admin creates staff logins here
