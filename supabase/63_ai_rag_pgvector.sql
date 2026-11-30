@@ -48,6 +48,7 @@ create policy ss_owner_all_ss_school_document_chunks on public.ss_school_documen
 
 grant select, insert, update, delete on public.ss_school_documents       to authenticated;
 grant select, insert, update, delete on public.ss_school_document_chunks to authenticated;
+grant select, insert, update, delete on public.ss_school_documents, public.ss_school_document_chunks to service_role;
 
 -- Service-role-only tenant-scoped vector similarity search (NEVER granted to anon/authenticated)
 create or replace function public.ss_ai_search_chunks(
@@ -86,3 +87,4 @@ as $$
 $$;
 
 revoke all on function public.ss_ai_search_chunks(uuid, vector(768), text[], integer) from public, anon, authenticated;
+grant execute on function public.ss_ai_search_chunks(uuid, vector(768), text[], integer) to service_role;

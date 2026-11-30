@@ -161,3 +161,5 @@ grant select, insert, update, delete on public.ss_ai_action_approvals to authent
 grant select, insert, update, delete on public.ss_ai_tasks            to authenticated;
 grant select, insert, update, delete on public.ss_ai_usage_logs       to authenticated;
 grant select, insert, update, delete on public.ss_ai_audit_logs       to authenticated;
+
+grant select, insert, update, delete on public.ss_ai_conversations, public.ss_ai_messages, public.ss_ai_action_approvals, public.ss_ai_tasks, public.ss_ai_usage_logs, public.ss_ai_audit_logs to service_role;

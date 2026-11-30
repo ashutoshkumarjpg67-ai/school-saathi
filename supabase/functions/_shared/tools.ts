@@ -62,11 +62,23 @@ const ALLOWED_ACTION_MAP: Record<string, ProposedAction['target_table']> = {
 };
 
 export function extractProposedAction(aiText: string): { cleanText: string; proposal: ProposedAction | null } {
-  const m = /\[PROPOSE_ACTION\]([\s\S]*?)\[\/PROPOSE_ACTION\]/i.exec(aiText || '');
-  if (!m) return { cleanText: (aiText || '').trim(), proposal: null };
-  const cleanText = aiText.replace(m[0], '').trim();
+  const raw = String(aiText || '');
+  const fenceRe = /```(?:json)?\s*\[PROPOSE_ACTION\]([\s\S]*?)\[\/PROPOSE_ACTION\]\s*```|\[PROPOSE_ACTION\]([\s\S]*?)(?:\[\/PROPOSE_ACTION\]|$)/i;
+  const m = fenceRe.exec(raw);
+  if (!m) return { cleanText: raw.trim(), proposal: null };
+  const cleanText = raw.replace(m[0], '').trim();
+  const jsonCandidate = (m[1] || m[2] || '').trim().replace(/^```(?:json)?|```$/gi, '').trim();
   try {
-    const parsed = JSON.parse(m[1].trim());
+    let parsed;
+    try {
+      parsed = JSON.parse(jsonCandidate);
+    } catch {
+      // Handle literal unescaped newlines inside JSON string values
+      const sanitizedJson = jsonCandidate.replace(/"((?:\\.|[^"\\])*)"/g, (match) =>
+        match.replace(/\r?\n/g, '\\n')
+      );
+      parsed = JSON.parse(sanitizedJson);
+    }
     const type = String(parsed.action_type || '') as ProposedAction['action_type'];
     if (!ALLOWED_ACTION_MAP[type]) return { cleanText, proposal: null };
     const summary = String(parsed.preview_summary || '').trim().slice(0, 300);

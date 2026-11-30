@@ -36,7 +36,7 @@ export const AGENTS: Record<AgentId, AgentConfig> = {
     nameEn: 'Teacher AI Agent',
     nameHi: 'टीचर AI एजेंट',
     allowedRoles: ['school', 'superadmin', 'principal', 'teacher'],
-    intentKeywords: /\b(lesson plan|mcq|question paper|homework|worksheet|remark|syllabus)\b|बिहार बोर्ड|प्रश्न|होमवर्क|पाठ योजना|रिमार्क/i,
+    intentKeywords: /\b(lesson plans?|mcqs?|question papers?|homework|worksheets?|remarks?|syllabus|quiz|quizzes)\b|बिहार बोर्ड|प्रश्न|होमवर्क|पाठ योजना|रिमार्क/i,
     systemPrompt: 'You are the Teacher AI Agent specializing in Indian & Bihar Board (BSEB/NCERT) curriculum. Draft structured lesson plans, MCQs, question papers, homework assignments, and constructive student report card remarks in clear Hindi or English. Always mark homework assignments as drafts awaiting teacher confirmation.',
   },
   academic: {
@@ -84,7 +84,7 @@ export const AGENTS: Record<AgentId, AgentConfig> = {
     nameEn: 'Operations AI Agent',
     nameHi: 'ऑपरेशंस AI एजेंट',
     allowedRoles: ['school', 'superadmin', 'principal', 'accountant', 'staff'],
-    intentKeywords: /\b(notice|circular|holiday|announcement|task|admin)\b|नोटिस|छुट्टी|सूचना|अवकाश|कार्य/i,
+    intentKeywords: /\b(notices?|circulars?|holidays?|announcements?|tasks?|admin)\b|नोटिस|छुट्टी|सूचना|अवकाश|कार्य/i,
     systemPrompt: 'You are the Operations AI Agent. Draft formal school notices, holiday circulars, administrative task checklists, and daily operational summaries. Never claim a notice is published until an authorized admin approves it.',
   },
 };

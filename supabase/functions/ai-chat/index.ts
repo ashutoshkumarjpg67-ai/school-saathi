@@ -181,46 +181,78 @@ Deno.serve(async (req: Request) => {
 
   // Extract optional write proposal & stage in ss_ai_action_approvals (NEVER auto-execute!)
   const parsedOut = aiRes.ok ? extractProposedAction(aiRes.text) : { cleanText: '', proposal: null };
+  let proposalToStage = parsedOut.proposal;
+  if (
+    aiRes.ok &&
+    !proposalToStage &&
+    agent === 'operations' &&
+    (auth.role === 'school' || auth.role === 'principal' || auth.role === 'superadmin' || auth.role === 'staff') &&
+    (/\b(draft|write|create|publish|issue|prepare)\b[\s\S]{0,50}\b(notice|circular|announcement)\b/i.test(rawMessage) ||
+      /नोटिस|सूचना|अवकाश/.test(rawMessage)) &&
+    parsedOut.cleanText.length >= 40
+  ) {
+    const subjMatch = /(?:Subject|विषय)\s*[:：-]\s*([^\n*]+)/i.exec(parsedOut.cleanText);
+    const autoTitle = (subjMatch ? subjMatch[1].trim() : red.redacted).replace(/[*#]/g, '').trim().slice(0, 120) || 'School Notice';
+    proposalToStage = {
+      action_type: 'create_notice',
+      target_table: 'ss_notices',
+      preview_summary: `Publish notice: ${autoTitle.slice(0, 90)}`,
+      payload: {
+        title: autoTitle,
+        date: new Date().toISOString().slice(0, 10),
+        body: parsedOut.cleanText.slice(0, 3000),
+      },
+    };
+  }
+
   let stagedApproval: Record<string, unknown> | null = null;
-  if (aiRes.ok && parsedOut.proposal && auth.role !== 'parent') {
-    const idemKey = `${auth.schoolId}:${conversationId || 'single'}:${parsedOut.proposal.action_type}:${Date.now()}`;
+  if (aiRes.ok && proposalToStage && auth.role !== 'parent') {
+    const idemKey = `${auth.schoolId}:${conversationId || 'single'}:${proposalToStage.action_type}:${Date.now()}`;
     const { data: apprRow } = await admin.from('ss_ai_action_approvals').insert({
       school_id: auth.schoolId,
       conversation_id: conversationId || null,
       requested_by_role: auth.role,
       requested_by_id: auth.actorId,
       agent_name: agent,
-      action_type: parsedOut.proposal.action_type,
-      target_table: parsedOut.proposal.target_table,
-      preview_summary: parsedOut.proposal.preview_summary,
-      payload_json: parsedOut.proposal.payload,
+      action_type: proposalToStage.action_type,
+      target_table: proposalToStage.target_table,
+      preview_summary: proposalToStage.preview_summary,
+      payload_json: proposalToStage.payload,
       idempotency_key: idemKey,
       status: 'pending',
     }).select('id, action_type, preview_summary, status').maybeSingle();
     stagedApproval = apprRow || null;
   }
 
-  // Persist user & assistant messages, usage, and audit log
+  // Persist user & assistant messages, update conversation timestamp, usage, and audit log
   if (conversationId) {
-    await admin.from('ss_ai_messages').insert([
-      {
-        school_id: auth.schoolId,
-        conversation_id: conversationId,
-        sender: 'user',
-        agent_name: agent,
-        content: red.redacted,
-      },
-      ...(aiRes.ok ? [{
-        school_id: auth.schoolId,
-        conversation_id: conversationId,
-        sender: 'assistant',
-        agent_name: agent,
-        content: parsedOut.cleanText,
-        structured_json: stagedApproval ? { stagedApproval } : null,
-        tokens_in: aiRes.tokensIn,
-        tokens_out: aiRes.tokensOut,
-        latency_ms: aiRes.latencyMs,
-      }] : []),
+    await Promise.all([
+      admin.from('ss_ai_conversations').update({ updated_at: new Date().toISOString(), active_agent: agent })
+        .eq('id', conversationId).eq('school_id', auth.schoolId),
+      admin.from('ss_ai_messages').insert([
+        {
+          school_id: auth.schoolId,
+          conversation_id: conversationId,
+          sender: 'user',
+          agent_name: agent,
+          content: red.redacted,
+          structured_json: null,
+          tokens_in: 0,
+          tokens_out: 0,
+          latency_ms: 0,
+        },
+        ...(aiRes.ok ? [{
+          school_id: auth.schoolId,
+          conversation_id: conversationId,
+          sender: 'assistant',
+          agent_name: agent,
+          content: parsedOut.cleanText,
+          structured_json: stagedApproval ? { stagedApproval } : null,
+          tokens_in: aiRes.tokensIn,
+          tokens_out: aiRes.tokensOut,
+          latency_ms: aiRes.latencyMs,
+        }] : []),
+      ]),
     ]);
   }
 
