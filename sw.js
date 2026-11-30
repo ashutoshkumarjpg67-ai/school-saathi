@@ -18,6 +18,7 @@ var APP_SHELL = [
   'js/modules/academics-ui.js?v=178',
   'js/modules/people-ui.js?v=178',
   'js/modules/certificates.js?v=178',
+  'js/modules/ai-center.js?v=178',
   'js/modules/crypto.js?v=178',
   'js/modules/vault.js?v=178',
   'js/modules/storage.js?v=178',

@@ -62,7 +62,7 @@ test('Phase 2: ai-chat gateway enforces server-side auth, role-agent allowlist, 
   assert.match(authSrc, /ss_parent_sessions/);
   assert.match(gemSrc, /Deno\.env\.get\('GEMINI_API_KEY'\)/);
   assert.match(chatSrc, /resolveAuthContext\(req\)/);
-  assert.match(chatSrc, /ROLE_ALLOWED_AGENTS/);
+  assert.match(chatSrc, /resolveAgentForRequest/);
   assert.match(chatSrc, /BURST_LIMIT_10M/);
   assert.match(chatSrc, /MONTHLY_SCHOOL_CAP/);
   assert.match(chatSrc, /checkPromptInjection/);
