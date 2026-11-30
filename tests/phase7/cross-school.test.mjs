@@ -67,9 +67,9 @@ function policyTables() {
 }
 
 describe('RLS shape (static, from repo SQL files)', () => {
-  it('RLS is enabled on every table (30 tables, files 01-60)', () => {
+  it('RLS is enabled on every table (36 tables, files 01-62)', () => {
     const tables = allTables();
-    assert.equal(tables.length, 30, `expected 30 ss_ tables, got ${tables.length}: ${tables.join(', ')}`); // v141: + ss_parent_sessions (SQL 52); tt: + ss_timetable (SQL 55); v161: + ss_push_tokens (SQL 60)
+    assert.equal(tables.length, 36, `expected 36 ss_ tables, got ${tables.length}: ${tables.join(', ')}`); // v141: + ss_parent_sessions (SQL 52); tt: + ss_timetable (SQL 55); v161: + ss_push_tokens (SQL 60); Phase 2 AI: + 6 ss_ai_* tables (SQL 62)
     const enabled = [...new Set([...sqlCode.matchAll(/alter table public\.(ss_[a-z_0-9]+)\s+enable row level security/gi)].map((m) => m[1]))].sort();
     for (const t of tables) assert.ok(enabled.includes(t), `${t}: RLS not enabled`);
   });

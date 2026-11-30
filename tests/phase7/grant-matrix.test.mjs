@@ -226,9 +226,10 @@ describe('table grants (static)', () => {
     sql = sql.replace(/--[^\n]*/g, ' ');
     const flat = sql.replace(/\s+/g, ' ');
     const literalCrud = [...flat.matchAll(/grant select, insert, update, delete on public\.(ss_[a-z_0-9]+) to authenticated;/gi)].map((m) => m[1]).sort();
-    assert.deepEqual(literalCrud, ['ss_classes', 'ss_holidays', 'ss_push_tokens', 'ss_staff', 'ss_timetable']);
+    const expectedExtra = ['ss_ai_action_approvals', 'ss_ai_audit_logs', 'ss_ai_conversations', 'ss_ai_messages', 'ss_ai_tasks', 'ss_ai_usage_logs', 'ss_classes', 'ss_holidays', 'ss_push_tokens', 'ss_staff', 'ss_timetable'];
+    assert.deepEqual(literalCrud, expectedExtra);
     const crud = new Set([...loopTables, ...literalCrud]);
-    assert.deepEqual([...crud].sort(), [...loopTables, 'ss_classes', 'ss_holidays', 'ss_push_tokens', 'ss_staff', 'ss_timetable'].sort());
+    assert.deepEqual([...crud].sort(), [...loopTables, ...expectedExtra].sort());
   });
 
   it('the 7 RPC-only tables have no table grant at all', () => {

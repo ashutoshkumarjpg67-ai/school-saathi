@@ -93,6 +93,12 @@ const CHILD_TABLES = [
   'ss_classes',
   'ss_parent_sessions',
   'ss_push_tokens',
+  'ss_ai_messages',
+  'ss_ai_action_approvals',
+  'ss_ai_tasks',
+  'ss_ai_usage_logs',
+  'ss_ai_audit_logs',
+  'ss_ai_conversations',
 ]
 
 // Storage buckets holding per-school objects, always under the
