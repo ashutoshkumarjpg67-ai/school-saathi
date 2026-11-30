@@ -1,3 +1,7 @@
+## v178 — App-Optimized Proportionate Dashboard & Zero-Overflow Mobile Fit
+- Tightened topbar, dashboard header, KPI stat cards, and quick-action tiles so the top dashboard looks balanced and proportionate instead of bulky.
+- Eliminated horizontal overflow on mobile/app screens (`overflow-x: hidden`, `min-width: 0` across grid/flex children, compact single-line mobile topbar, fluid toolbar inputs, swipeable tab strips, and compact modals/kv rows).
+
 ## v177 — Fix Deleted Notices Reappearing on Sync
 - Updated `deleteNotice()` in `js/modules/academics-ui.js` to immediately queue an explicit `op: 'delete', directDelete: true` outbox entry and tombstone (`sbTombAdd`) so background pulls and Realtime sync never resurrect a deleted notice.
 - Exempted explicit `directDelete` entries in `sbSyncPushEntry()` from the `created_at > entry.at` clock-skew veto.
