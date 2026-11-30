@@ -698,3 +698,69 @@ html[data-font="sm"] table th,html[data-font="sm"] table td,html[data-font="sm"]
   #printArea .cert-doc{border:0;box-shadow:none;max-width:100%;padding:0}
   #printArea .cert-border{padding:18px 20px}
 }
+
+/* v178: App-optimized proportionate dashboard, sleek topbar & zero-overflow mobile fit */
+html,body,.app,.main{overflow-x:hidden;max-width:100%}
+.stat,.card,.action-card,.grid2>*,.grid2e>*,.tbl-wrap,.tchr-card,.page-head>div{min-width:0;max-width:100%}
+.page{padding:18px 20px 28px}
+.page-head{margin-bottom:14px;gap:10px}
+.page-head h2{font-size:20px;line-height:1.25}
+.dash-logo{width:46px;height:46px}
+.stats{gap:12px;margin-bottom:14px}
+.stat{padding:14px 16px;gap:12px;align-items:center}
+.stat .ic{width:38px;height:38px;border-radius:10px;font-size:18px}
+.stat .lbl{font-size:12px}
+.stat .val{font-size:22px;line-height:1.15;word-break:break-word}
+.stat .chg{font-size:11.5px;margin-top:2px}
+.action-grid{gap:12px;margin-bottom:14px}
+.action-card{min-height:76px;padding:13px 15px;gap:4px}
+.action-card .ic{width:34px;height:34px;border-radius:9px;font-size:17px;margin-bottom:2px}
+.action-card b{font-size:14px}
+.action-card span{font-size:12px;line-height:1.3}
+.grid2,.grid2e{gap:14px;margin-bottom:14px}
+.card{padding:16px 18px}
+.topbar{padding:calc(9px + env(safe-area-inset-top, 0px)) 18px 9px;gap:10px}
+.topbar h1{font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topbar .crumb{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topbar .btn.ghost.sm{min-height:36px;padding:6px 12px;font-size:12.5px;white-space:nowrap;flex:none}
+@media (max-width:760px){
+  .page{padding:12px 12px 24px}
+  .page-head{margin-bottom:12px;align-items:flex-start}
+  .page-head h2{font-size:18px}
+  .page-head p{font-size:12.5px}
+  .dash-logo{width:40px;height:40px}
+  .topbar{padding:calc(8px + env(safe-area-inset-top, 0px)) 10px 8px;gap:6px}
+  .hamburger{width:38px;height:38px;font-size:17px;flex:none;display:inline-flex;align-items:center;justify-content:center}
+  .topbar h1{font-size:15px}
+  .topbar .who{display:none}
+  .topbar .btn.ghost.sm{min-height:34px;padding:5px 8px;font-size:11.5px;border-radius:8px}
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-bottom:12px}
+  .stat{padding:11px 12px;gap:9px;border-radius:13px}
+  .stat .ic{width:34px;height:34px;font-size:16px;border-radius:9px}
+  .stat .lbl{font-size:11.5px}
+  .stat .val{font-size:17.5px}
+  .stat .chg{font-size:11px}
+  .action-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-bottom:12px}
+  .action-card{min-height:66px;padding:11px 12px;border-radius:13px}
+  .action-card .ic{width:30px;height:30px;font-size:15px;border-radius:8px}
+  .action-card b{font-size:13px}
+  .action-card span{font-size:11.5px}
+  .card{padding:13px 14px;border-radius:14px}
+  .card .head-row{flex-wrap:wrap;gap:8px}
+  .toolbar{width:100%;gap:8px}
+  .toolbar input,.toolbar select,.minw-200{min-width:0;flex:1 1 130px;max-width:100%}
+  .tabs,.pill-tabs{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:4px;scrollbar-width:none}
+  .tabs::-webkit-scrollbar,.pill-tabs::-webkit-scrollbar{display:none}
+  .tab-btn,.pill-tabs button{min-height:36px;padding:6px 12px;font-size:12.5px;white-space:nowrap;flex:none}
+  .modal-back{padding:10px}
+  .modal{padding:16px 15px;border-radius:16px;max-height:92vh}
+  .kv{grid-template-columns:116px 1fr;gap:6px 10px;font-size:13.5px;word-break:break-word}
+  .prof-head{flex-wrap:wrap;gap:10px}
+  .big-avatar{width:52px;height:52px;font-size:20px}
+  .auth-tab{font-size:12px;padding:8px 4px;min-height:38px}
+}
+@media (max-width:440px){
+  .topbar .crumb{display:none}
+  .stat{flex-direction:column;align-items:flex-start;gap:6px}
+  .cert-foot{flex-direction:column;align-items:center;gap:18px}
+}
