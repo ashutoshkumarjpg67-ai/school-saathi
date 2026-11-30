@@ -125,7 +125,8 @@ function aiSendChat(e) {
     if (r.ok && r.data && r.data.ok) {
       if (r.data.conversationId) aiState.conversationId = r.data.conversationId;
       aiState.usage.monthCount = (aiState.usage.monthCount || 0) + 1;
-      aiState.messages.push({ sender: 'assistant', agent: r.data.agent || aiState.agent, content: r.data.reply || '' });
+      if (r.data.stagedApproval) aiState.approvals.unshift(r.data.stagedApproval);
+      aiState.messages.push({ sender: 'assistant', agent: r.data.agent || aiState.agent, content: r.data.reply || '', stagedApproval: r.data.stagedApproval || null });
     } else {
       var errCode = (r.data && r.data.error) || ('HTTP ' + r.status);
       var hi = state.lang === 'hi';
@@ -145,6 +146,50 @@ function aiSendChat(e) {
     renderPage();
   });
   return false;
+}
+
+function aiDecideApproval(approvalId, decision) {
+  var baseUrl = (typeof SB_URL !== 'undefined' && SB_URL) ? SB_URL.replace(/\/+$/, '') : '';
+  if (!baseUrl || !approvalId) return;
+  aiBuildAuthHeaders().then(function (hdrs) {
+    return fetch(baseUrl + '/functions/v1/ai-approve-action', {
+      method: 'POST',
+      headers: hdrs,
+      body: JSON.stringify({ approvalId: approvalId, decision: decision })
+    });
+  }).then(function (res) {
+    return res.json().catch(function () { return {}; }).then(function (d) { return { ok: res.ok, data: d }; });
+  }).then(function (r) {
+    if (r.ok && r.data && r.data.ok) {
+      aiState.approvals = (aiState.approvals || []).map(function (a) {
+        return a.id === approvalId ? Object.assign({}, a, { status: r.data.status }) : a;
+      });
+      if (typeof toast === 'function') toast('✓ Action ' + r.data.status);
+    } else {
+      if (typeof toast === 'function') toast('Error: ' + ((r.data && r.data.error) || 'failed'));
+    }
+    if (typeof renderPage === 'function') renderPage();
+  }).catch(function () {
+    if (typeof toast === 'function') toast('Network error');
+  });
+}
+
+function aiRefreshDashboard() {
+  var baseUrl = (typeof SB_URL !== 'undefined' && SB_URL) ? SB_URL.replace(/\/+$/, '') : '';
+  if (!baseUrl) return;
+  aiBuildAuthHeaders().then(function (hdrs) {
+    return fetch(baseUrl + '/functions/v1/ai-usage', { method: 'GET', headers: hdrs });
+  }).then(function (res) {
+    return res.json().catch(function () { return {}; });
+  }).then(function (d) {
+    if (d && d.ok) {
+      if (d.usage) aiState.usage = d.usage;
+      if (Array.isArray(d.approvals)) aiState.approvals = d.approvals;
+      if (Array.isArray(d.tasks)) aiState.tasks = d.tasks;
+      if (Array.isArray(d.conversations)) aiState.history = d.conversations;
+      if (typeof state !== 'undefined' && state.view === 'ai' && typeof renderPage === 'function') renderPage();
+    }
+  }).catch(function () {});
 }
 
 function aiRealSchoolMetrics() {
@@ -243,10 +288,20 @@ function aiCenterPage() {
       (aiState.tasks.length ? aiState.tasks.map(function (tk) { return '<div class="notice"><b>' + esc(tk.title) + '</b><span>' + esc(tk.status) + '</span></div>'; }).join('') : '<div class="empty">' + (hi ? 'अभी कोई AI टास्क नहीं है।' : 'No AI tasks created yet.') + '</div>') +
     '</div>';
   } else if (aiState.tab === 'approvals') {
-    content = '<div class="card"><h3>🛡️ ' + (hi ? 'पेंडिंग अप्रूवल (Human-in-the-Loop)' : 'Pending Approvals (Human-in-the-Loop)') + '</h3>' +
+    var apprHtml = aiState.approvals.length
+      ? aiState.approvals.map(function (ap) {
+          var badge = ap.status === 'executed' ? 'green' : ap.status === 'rejected' || ap.status === 'failed' ? 'red' : ap.status === 'rolled_back' ? 'grey' : 'orange';
+          var btns = ap.status === 'pending'
+            ? '<div class="toolbar mt-8"><button type="button" class="btn green sm" onclick="aiDecideApproval(\'' + esc(ap.id) + '\',\'approve\')">✓ ' + (hi ? 'अप्रूव करें' : 'Approve') + '</button><button type="button" class="btn ghost sm danger" onclick="aiDecideApproval(\'' + esc(ap.id) + '\',\'reject\')">✕ ' + (hi ? 'अस्वीकार करें' : 'Reject') + '</button></div>'
+            : ap.status === 'executed'
+            ? '<div class="toolbar mt-8"><button type="button" class="btn ghost sm" onclick="aiDecideApproval(\'' + esc(ap.id) + '\',\'rollback\')">↩ ' + (hi ? 'वापस लें (Rollback)' : 'Rollback') + '</button></div>'
+            : '';
+          return '<div class="notice"><div class="head-row"><b>' + esc(ap.action_type || 'Action') + '</b><span class="badge ' + badge + '">' + esc(ap.status || 'pending') + '</span></div><p>' + esc(ap.preview_summary || '') + '</p>' + btns + '</div>';
+        }).join('')
+      : '<div class="empty">' + (hi ? 'अभी कोई पेंडिंग अप्रूवल नहीं है।' : 'No pending AI actions awaiting approval.') + '</div>';
+    content = '<div class="card"><div class="head-row"><h3>🛡️ ' + (hi ? 'पेंडिंग अप्रूवल (Human-in-the-Loop)' : 'Pending Approvals (Human-in-the-Loop)') + '</h3><button type="button" class="btn ghost sm" onclick="aiRefreshDashboard()">↻ ' + (hi ? 'रिफ्रेश' : 'Refresh') + '</button></div>' +
       '<p class="card-sub">' + (hi ? 'AI द्वारा प्रस्तावित नोटिस, होमवर्क या कार्य आपकी अनुमति के बिना कभी लागू नहीं होते।' : 'AI-proposed notices, homework, and updates are staged here and never execute without explicit admin approval.') + '</p>' +
-      (aiState.approvals.length ? '' : '<div class="empty">' + (hi ? 'अभी कोई पेंडिंग अप्रूवल नहीं है।' : 'No pending AI actions awaiting approval.') + '</div>') +
-    '</div>';
+      apprHtml + '</div>';
   } else if (aiState.tab === 'knowledge') {
     content = '<div class="card"><h3>📚 ' + (hi ? 'स्कूल नॉलेज बेस (RAG)' : 'School Knowledge Base (RAG)') + '</h3>' +
       '<p class="card-sub">' + (hi ? 'स्कूल नियम, फीस स्ट्रक्चर, छुट्टियों की सूची और हैंडबुक यहाँ जोड़े जाएँगे (फेज़ 8 pgvector)।' : 'Upload school policies, fee rules, holiday lists, and handbooks for source-grounded answers (Phase 8 pgvector).') + '</p>' +

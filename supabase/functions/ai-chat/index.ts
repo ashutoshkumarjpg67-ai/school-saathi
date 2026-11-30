@@ -8,6 +8,7 @@ import { resolveAuthContext, createServiceClient } from '../_shared/auth.ts';
 import { checkPromptInjection, redactPiiText } from '../_shared/redact.ts';
 import { callGemini } from '../_shared/gemini.ts';
 import { resolveAgentForRequest, buildAgentSystemInstruction } from '../_shared/orchestrator.ts';
+import { fetchAuthorizedContext, extractProposedAction } from '../_shared/tools.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -124,12 +125,34 @@ Deno.serve(async (req: Request) => {
     text: m.content,
   }));
 
-  const systemInstruction = buildAgentSystemInstruction(resolved.agent, auth.schoolName, auth.role, lang);
+  const verifiedContext = await fetchAuthorizedContext(admin, auth, agent);
+  const systemInstruction = buildAgentSystemInstruction(resolved.agent, auth.schoolName, auth.role, lang, verifiedContext);
 
   const aiRes = await callGemini({
     systemInstruction,
     messages: [...history, { role: 'user', text: red.redacted }],
   });
+
+  // Extract optional write proposal & stage in ss_ai_action_approvals (NEVER auto-execute!)
+  const parsedOut = aiRes.ok ? extractProposedAction(aiRes.text) : { cleanText: '', proposal: null };
+  let stagedApproval: Record<string, unknown> | null = null;
+  if (aiRes.ok && parsedOut.proposal && auth.role !== 'parent') {
+    const idemKey = `${auth.schoolId}:${conversationId || 'single'}:${parsedOut.proposal.action_type}:${Date.now()}`;
+    const { data: apprRow } = await admin.from('ss_ai_action_approvals').insert({
+      school_id: auth.schoolId,
+      conversation_id: conversationId || null,
+      requested_by_role: auth.role,
+      requested_by_id: auth.actorId,
+      agent_name: agent,
+      action_type: parsedOut.proposal.action_type,
+      target_table: parsedOut.proposal.target_table,
+      preview_summary: parsedOut.proposal.preview_summary,
+      payload_json: parsedOut.proposal.payload,
+      idempotency_key: idemKey,
+      status: 'pending',
+    }).select('id, action_type, preview_summary, status').maybeSingle();
+    stagedApproval = apprRow || null;
+  }
 
   // Persist user & assistant messages, usage, and audit log
   if (conversationId) {
@@ -146,7 +169,8 @@ Deno.serve(async (req: Request) => {
         conversation_id: conversationId,
         sender: 'assistant',
         agent_name: agent,
-        content: aiRes.text,
+        content: parsedOut.cleanText,
+        structured_json: stagedApproval ? { stagedApproval } : null,
         tokens_in: aiRes.tokensIn,
         tokens_out: aiRes.tokensOut,
         latency_ms: aiRes.latencyMs,
@@ -188,7 +212,8 @@ Deno.serve(async (req: Request) => {
     ok: true,
     conversationId,
     agent,
-    reply: aiRes.text,
+    reply: parsedOut.cleanText,
+    stagedApproval,
     usage: {
       model: aiRes.model,
       tokensIn: aiRes.tokensIn,
