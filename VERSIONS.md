@@ -1,3 +1,8 @@
+## v179 — Enterprise AI School Operating System (8 Agents, Approvals & pgvector RAG)
+- Added 8 tenant-isolated AI/RAG tables (`supabase/62_ai_foundation.sql`, `supabase/63_ai_rag_pgvector.sql`) with PostgreSQL RLS and `pgvector` HNSW search.
+- Added 4 server-side Edge Functions (`ai-chat`, `ai-approve-action`, `ai-usage`, `ai-knowledge-search`) with unified JWT + session-token auth, PII redaction, prompt-injection defense, 8-agent EN/HI orchestrator, live authorized tools, and human-in-the-loop approval + rollback.
+- Added Navy & Gold **AI Command Center UI** (`js/modules/ai-center.js`) with all 9 screens, bilingual EN/HI support, and zero fake stats.
+
 ## v178 — App-Optimized Proportionate Dashboard & Zero-Overflow Mobile Fit
 - Tightened topbar, dashboard header, KPI stat cards, and quick-action tiles so the top dashboard looks balanced and proportionate instead of bulky.
 - Eliminated horizontal overflow on mobile/app screens (`overflow-x: hidden`, `min-width: 0` across grid/flex children, compact single-line mobile topbar, fluid toolbar inputs, swipeable tab strips, and compact modals/kv rows).
