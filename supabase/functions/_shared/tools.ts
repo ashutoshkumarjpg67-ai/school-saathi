@@ -918,6 +918,39 @@ function toolProposal(def: ToolDef, args: Record<string, unknown>): { action_typ
   }
 }
 
+// v183: alias map for tool names Gemini invents (observed live 1 Dec 2026:
+// the model called `get_students`, which does not exist, then invented a
+// student count when the lookup failed). Aliases resolve BEFORE the registry
+// lookup so a plausible-but-wrong name still returns real data. The list is
+// deliberately tight and maps ONLY to read tools — never to a write tool
+// (a write must always come from the model's exact declared name).
+export const TOOL_ALIASES: Record<string, string> = {
+  get_students: 'listStudents',
+  get_students_list: 'listStudents',
+  list_students: 'listStudents',
+  getStudents: 'listStudents',
+  get_all_students: 'listStudents',
+  get_dashboard_summary: 'getDashboardSummary',
+  get_fees: 'getFeeSummary',
+  get_attendance: 'getAttendance',
+};
+
+export function resolveToolName(name: string): string {
+  return TOOL_ALIASES[name] || name;
+}
+
+// v183: fail-closed predicate for the ai-chat loop. True only when the model
+// actually called tools and EVERY call failed (unknown tool, role-forbidden,
+// validation, DB error). In that case a free-form final answer is a
+// hallucination risk — the model invents the numbers it could not fetch —
+// so the caller must return a fixed reply instead of a second model call.
+export function allToolCallsFailed(
+  toolCallsMade: Array<{ name: string; result: Record<string, unknown> }>,
+): boolean {
+  return toolCallsMade.length > 0 &&
+    toolCallsMade.every((r) => (r.result as { ok?: boolean }).ok !== true);
+}
+
 // The single entry point for the orchestrator loop. Role + scope checks run
 // first; reads execute in parallel at the caller; writes stage an approval
 // in chat (Ask) and only execute directly when opts.execute is true.
@@ -928,7 +961,8 @@ export async function executeToolCall(
   args: Record<string, unknown>,
   opts?: { conversationId?: string | null; agent?: string; execute?: boolean },
 ): Promise<Record<string, unknown>> {
-  const def = TOOL_REGISTRY.find((t) => t.name === name);
+  const resolvedName = resolveToolName(name);
+  const def = TOOL_REGISTRY.find((t) => t.name === resolvedName);
   if (!def) return { ok: false, error: 'unknown_tool' };
   if (!def.roles.includes(auth.role)) return { ok: false, error: 'role_forbidden' };
   const v = validateToolCall(def, args);
@@ -939,11 +973,13 @@ export async function executeToolCall(
     return { ok: false, error: 'student_not_allowed' };
   }
   if (def.kind === 'read') {
-    const data = await READ_EXECUTORS[name](admin, auth, args);
+    const data = await READ_EXECUTORS[resolvedName](admin, auth, args);
     if (data && typeof data === 'object' && (data as { error?: string }).error) {
       return { ok: false, error: (data as { error: string }).error };
     }
-    return { ok: true, data };
+    // Tell the caller the real tool that ran, so the TOOL RESULTS transcript
+    // shows the resolved name instead of the invented one.
+    return resolvedName !== name ? { ok: true, data, resolvedTool: resolvedName } : { ok: true, data };
   }
   // WRITE path.
   const proposal = toolProposal(def, args);

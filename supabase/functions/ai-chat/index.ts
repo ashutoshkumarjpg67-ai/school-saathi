@@ -7,8 +7,9 @@
 import { resolveAuthContext, createServiceClient } from '../_shared/auth.ts';
 import { checkPromptInjection, redactPiiText } from '../_shared/redact.ts';
 import { callGemini, callGeminiWithTools } from '../_shared/gemini.ts';
+import type { GeminiCallResult } from '../_shared/gemini.ts';
 import { resolveAgentForRequest, buildAgentSystemInstruction, istToday } from '../_shared/orchestrator.ts';
-import { fetchAuthorizedContext, extractProposedAction, toolsForRole, toolsToFunctionDeclarations, executeToolCall } from '../_shared/tools.ts';
+import { fetchAuthorizedContext, extractProposedAction, toolsForRole, toolsToFunctionDeclarations, executeToolCall, allToolCallsFailed } from '../_shared/tools.ts';
 import { getSchoolMemory, formatMemoryForPrompt, extractRememberBlocks, rememberFact } from '../_shared/memory.ts';
 import { allowedDocLevelsForRole, embedTextGemini } from '../_shared/rag.ts';
 
@@ -20,6 +21,15 @@ const CORS = {
 
 const BURST_LIMIT_10M = 15;
 const MONTHLY_SCHOOL_CAP = 500;
+
+// v183: fail-closed reply. When the model called tools and EVERY call failed,
+// a free-form final answer is a hallucination risk — the model invents the
+// numbers it could not fetch (observed live 1 Dec 2026: "total enrollment
+// of 1 student" for a school with 0 students). The handler returns this
+// fixed text instead and skips the second Gemini call entirely, so no number
+// can be invented.
+const TOOL_LOOKUP_FAILED_REPLY =
+  "Sorry — I couldn't retrieve the student details right now (the lookup failed). Please check the Students page, or try again.";
 
 function jsonRes(body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -197,10 +207,12 @@ Deno.serve(async (req: Request) => {
       toolTokensOut = toolRound.tokensOut;
       toolLatencyMs = toolRound.latencyMs;
       toolModel = toolRound.model;
-      const results = await Promise.all(toolRound.functionCalls.map(async (fc) => ({
-        name: fc.name,
-        result: await executeToolCall(admin, auth, fc.name, fc.args, { conversationId, agent }),
-      })));
+      const results = await Promise.all(toolRound.functionCalls.map(async (fc) => {
+        const result = await executeToolCall(admin, auth, fc.name, fc.args, { conversationId, agent });
+        // v183: an aliased call (e.g. invented `get_students`) runs the real
+        // tool — the transcript and the action cards show the real tool used.
+        return { name: (result as { resolvedTool?: string }).resolvedTool || fc.name, result };
+      }));
       toolCallsMade = results;
       for (const r of results) {
         const staged = (r.result as { staged?: boolean; approval?: Record<string, unknown> }).staged;
@@ -211,6 +223,13 @@ Deno.serve(async (req: Request) => {
     }
   }
 
+  // v183 fail-closed: the model called tools but EVERY call failed. A
+  // free-form final answer here would let the model invent the numbers it
+  // could not fetch, so skip the second Gemini call entirely and return the
+  // fixed reply. The tool-round tokens/cost/latency still fold into the
+  // usage totals below, and the fixed reply flows through the normal
+  // persistence + usage + audit path unchanged.
+  const allToolsFailed = allToolCallsFailed(toolCallsMade);
   // v182 Phase 0 defect #5: long outputs (lesson plans, 10-MCQ sets) were cut
   // off mid-sentence at the old 1536-token cap. Teacher gets the biggest budget.
   const maxTokens = agent === 'teacher' ? 4096 : 2048;
@@ -219,11 +238,25 @@ Deno.serve(async (req: Request) => {
     { role: 'user', text: red.redacted },
     ...(toolResultsText ? [{ role: 'user' as const, text: 'TOOL RESULTS for the question above:' + toolResultsText }] : []),
   ];
-  let aiRes = await callGemini({
-    systemInstruction,
-    messages: chatMessages,
-    maxOutputTokens: maxTokens,
-  });
+  let aiRes: GeminiCallResult;
+  if (allToolsFailed) {
+    aiRes = {
+      ok: true,
+      text: TOOL_LOOKUP_FAILED_REPLY,
+      model: toolModel || 'gemini-3.1-flash-lite-preview',
+      tokensIn: 0,
+      tokensOut: 0,
+      estCostUsd: 0,
+      latencyMs: 0,
+      finishReason: 'STOP',
+    };
+  } else {
+    aiRes = await callGemini({
+      systemInstruction,
+      messages: chatMessages,
+      maxOutputTokens: maxTokens,
+    });
+  }
   // Fold the tool round's tokens/cost/latency into the call totals.
   if (toolCallsMade.length) {
     aiRes = {
@@ -280,7 +313,9 @@ Deno.serve(async (req: Request) => {
   const istDate = istToday().iso;
   const parsedOut = aiRes.ok ? extractProposedAction(aiRes.text) : { cleanText: '', proposal: null };
   let proposalToStage = parsedOut.proposal;
-  if (aiRes.ok && !proposalToStage && auth.role !== 'parent' && parsedOut.cleanText.length >= 40) {
+  // v183: never stage a proposal from the fail-closed fixed reply — the
+  // apology text must not become a notice/homework/task body.
+  if (aiRes.ok && !allToolsFailed && !proposalToStage && auth.role !== 'parent' && parsedOut.cleanText.length >= 40) {
     const canWrite = auth.role === 'school' || auth.role === 'principal' || auth.role === 'superadmin' || auth.role === 'staff' || auth.role === 'teacher';
     if (canWrite && agent === 'operations' &&
       (/\b(draft|write|create|publish|issue|prepare)\b[\s\S]{0,50}\b(notice|circular|announcement)\b/i.test(rawMessage) || /नोटिस|सूचना|अवकाश/.test(rawMessage))) {
