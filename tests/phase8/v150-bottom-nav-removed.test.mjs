@@ -87,16 +87,16 @@ function disarm(app) {
 }
 
 describe('v154 version markers', () => {
-  it('APP_VERSION, version.json and package.json are all 182', () => {
+  it('APP_VERSION, version.json and package.json are all 183', () => {
     const app = createAppContext();
-    assert.equal(app.get('APP_VERSION'), 182);
-    assert.equal(VERSION_JSON.version, 182);
-    assert.equal(PACKAGE_JSON.version, '182.0.0');
+    assert.equal(app.get('APP_VERSION'), 183);
+    assert.equal(VERSION_JSON.version, 183);
+    assert.equal(PACKAGE_JSON.version, '183.0.0');
   });
 
-  it('sw.js cache is school-saathi-v182 with ?v=153 assets', () => {
-    assert.match(SW_SRC, /CACHE_NAME = 'school-saathi-v182'/);
-    assert.ok(SW_SRC.includes('app.js?v=182'), 'app.js?v=182 missing from sw.js precache');
+  it('sw.js cache is school-saathi-v183 with ?v=153 assets', () => {
+    assert.match(SW_SRC, /CACHE_NAME = 'school-saathi-v183'/);
+    assert.ok(SW_SRC.includes('app.js?v=183'), 'app.js?v=183 missing from sw.js precache');
   });
 });
 
