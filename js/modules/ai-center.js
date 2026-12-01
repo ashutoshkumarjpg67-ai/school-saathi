@@ -1,4 +1,4 @@
-/* School Saathi — Enterprise AI Command Center UI (v181)
+/* School Saathi — Enterprise AI Command Center UI (v182)
    Unified Voice + Text Command Hub, Navy-Blue (#2B2D7B) & Gold (#F59E0B), bilingual (EN/HI), zero-fake-stats.
    All AI responses are HTML-escaped via esc() before rendering (zero raw HTML injection). */
 
@@ -7,7 +7,7 @@ var AI_AGENTS_META = [
   { id: 'teacher',    ic: '👩‍🏫', en: 'Teacher AI',    hi: 'टीचर AI',      descEn: 'Lesson plans, Bihar Board MCQs, question papers & report remarks', descHi: 'पाठ योजना, बिहार बोर्ड MCQ, प्रश्न-पत्र व रिपोर्ट रिमार्क', roles: ['school','principal','teacher'] },
   { id: 'academic',   ic: '📊', en: 'Academic AI',   hi: 'अकादमिक AI',   descEn: 'Subject-wise analysis, learning gaps & progress insights', descHi: 'विषयवार विश्लेषण, कमज़ोर विषय व प्रगति रिपोर्ट', roles: ['school','principal','teacher'] },
   { id: 'finance',    ic: '💰', en: 'Finance AI',    hi: 'फाइनेंस AI',    descEn: 'Fee collection summary, pending dues & reminder drafts', descHi: 'फीस वसूली सारांश, बकाया सूची व रिमाइंडर ड्राफ्ट', roles: ['school','principal','accountant'] },
-  { id: 'parent',     ic: '👨‍👩‍👧', en: 'Parent AI',     hi: 'पेरेंट AI',     descEn: 'Authorized child attendance, homework, results & fees only', descHi: 'सिर्फ़ अपने बच्चे की उपस्थिति, होमवर्क, रिज़ल्ट व फीस', roles: ['parent','school'] },
+  { id: 'parent',     ic: '👨‍👩‍👧', en: 'Parent AI',     hi: 'पेरेंट AI',     descEn: 'Authorized child attendance, homework, results & fees only', descHi: 'सिर्फ़ अपने बच्चे की उपस्थिति, होमवर्क, रिज़ल्ट व फीस', roles: ['parent'] },
   { id: 'admission',  ic: '📋', en: 'Admission AI',  hi: 'एडमिशन AI',    descEn: 'Enquiry replies, document checklist & follow-up drafts', descHi: 'एडमिशन पूछताछ, दस्तावेज़ सूची व फॉलो-अप ड्राफ्ट', roles: ['school','principal','staff'] },
   { id: 'timetable',  ic: '🗓️', en: 'Timetable AI',  hi: 'टाइमटेबल AI',  descEn: 'Schedule builder, free slots & conflict detection', descHi: 'समय-सारणी, खाली पीरियड व टकराव जांच', roles: ['school','principal','teacher'] },
   { id: 'operations', ic: '📢', en: 'Operations AI', hi: 'ऑपरेशंस AI',   descEn: 'Formal school notices, holiday circulars & admin tasks', descHi: 'औपचारिक स्कूल नोटिस, छुट्टी सूचना व दफ़्तरी कार्य', roles: ['school','principal','accountant','staff'] }
@@ -33,7 +33,7 @@ var AI_PROMPT_CATEGORIES = [
 ];
 
 var aiState = {
-  tab: 'overview',
+  tab: 'chat',
   agent: 'auto',
   conversationId: '',
   sending: false,
@@ -50,24 +50,112 @@ var aiState = {
   approvals: [],
   docs: [],
   history: [],
-  usage: { monthCount: 0, cap: 500, estCostUsd: 0 }
+  usage: { monthCount: 0, cap: 500, estCostUsd: 0, model: '', keyConfigured: false, lastLatencyMs: 0, avgLatencyMs: 0 },
+  permissions: { tasks: {}, paused: false, loaded: false, loading: false }
 };
 
+// v182 Phase 3: the 8 automation tasks (mirrors server TASK_KEYS in
+// _shared/permissions.ts). Each gets a 3-state permission in Settings.
+var AI_AUTOMATION_TASKS = [
+  { id: 'principal_briefing', en: 'Principal daily briefing', hi: 'प्रिंसिपल दैनिक ब्रीफिंग', descEn: 'Daily 9 AM briefing — students, attendance, fees, top actions', descHi: 'रोज़ सुबह 9 बजे की ब्रीफिंग — छात्र, उपस्थिति, फीस, मुख्य काम' },
+  { id: 'finance_reminder', en: 'Fee reminder drafts', hi: 'फीस रिमाइंडर ड्राफ्ट', descEn: 'Reminder drafts for classes with pending dues', descHi: 'बकाया फीस वाले वर्गों के लिए रिमाइंडर ड्राफ्ट' },
+  { id: 'absence_alert', en: 'Absence alerts', hi: 'अनुपस्थिति अलर्ट', descEn: "Yesterday's absentees, listed by class", descHi: 'कल अनुपस्थित छात्र, वर्गवार सूची' },
+  { id: 'homework_notice', en: 'Homework notices', hi: 'होमवर्क नोटिस', descEn: 'Reminder notices for homework due tomorrow', descHi: 'कल देय होमवर्क के लिए रिमाइंडर नोटिस' },
+  { id: 'admission_followup', en: 'Admission follow-ups', hi: 'एडमिशन फॉलो-अप', descEn: 'Follow-ups for pending admission requests', descHi: 'पेंडिंग एडमिशन आवेदनों के लिए फॉलो-अप' },
+  { id: 'holiday_notice', en: 'Holiday notices', hi: 'छुट्टी नोटिस', descEn: 'Notices for holidays in the next 7 days', descHi: 'अगले 7 दिन की छुट्टियों के लिए नोटिस' },
+  { id: 'academic_report', en: 'Academic reports', hi: 'शैक्षणिक रिपोर्ट', descEn: 'Evening subject-wise report — averages, below 40%', descHi: 'शाम की विषयवार रिपोर्ट — औसत, 40% से नीचे' },
+  { id: 'timetable_conflict', en: 'Timetable conflict checks', hi: 'टाइमटेबल टकराव जाँच', descEn: 'Teacher double-booking checks', descHi: 'शिक्षक डबल-बुकिंग की जाँच' }
+];
+
 var _aiRecognition = null;
+var _aiVoiceLastToggle = 0; // v182 Phase 4: debounce rapid mic taps
+
+// v182 Phase 0 defect #2/#3: UTC dates are a day behind in India after ~05:30.
+// IST wall-clock date (YYYY-MM-DD) + weekday, computed the same way server-side.
+function aiIstToday() {
+  var ist = new Date(Date.now() + 5.5 * 3600 * 1000);
+  var y = ist.getUTCFullYear(), m = ist.getUTCMonth() + 1, d = ist.getUTCDate();
+  var wd = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][ist.getUTCDay()];
+  return { iso: y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0'), weekday: wd };
+}
 
 function aiAllowedAgents() {
   var r = (typeof state !== 'undefined' && state.role) || '';
   return AI_AGENTS_META.filter(function (a) { return a.roles.indexOf(r) !== -1; });
 }
 
+function aiMdInline(s) {
+  // Inline formatting on already-escaped text: links (http/https only), inline code, bold, italic.
+  s = s.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+  s = s.replace(/(^|[^*\w])\*([^*\n]+)\*/g, '$1<i>$2</i>');
+  return s;
+}
+
 function aiRenderSafeMd(text) {
-  // Strictly escape HTML first, then apply minimal safe formatting (**bold**, ### headings, bullets, newlines)
-  var safe = esc(String(text || ''));
-  safe = safe.replace(/^#{1,3}\s+(.+)$/gm, '<b>$1</b>');
-  safe = safe.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
-  safe = safe.replace(/^[*-•]\s+(.+)$/gm, '<li>$1</li>');
-  safe = safe.replace(/(<li>[\s\S]*?<\/li>)/g, '<ul>$1</ul>').replace(/<\/ul>\s*<ul>/g, '');
-  return safe.replace(/\n/g, '<br>');
+  // v182 Phase 0 defect #6: the old renderer only handled **bold**, headings
+  // and dash-bullets — tables, numbered lists, links and code came out raw.
+  // HTML is escaped FIRST (esc), then safe formatting is applied to blocks.
+  var lines = esc(String(text || '')).split('\n');
+  var out = [];
+  var i = 0;
+  function aiMdCells(row) {
+    return row.replace(/^\||\|$/g, '').split('|').map(function (c) { return aiMdInline(c.trim()); });
+  }
+  while (i < lines.length) {
+    var ln = lines[i];
+    if (/^```/.test(ln)) {
+      var code = [];
+      i++;
+      while (i < lines.length && !/^```/.test(lines[i])) { code.push(lines[i]); i++; }
+      i++;
+      out.push('<pre><code>' + code.join('\n') + '</code></pre>');
+      continue;
+    }
+    if (/^\|/.test(ln) && i + 1 < lines.length && /^\|[\s:|-]+\|$/.test(lines[i + 1])) {
+      var rows = [];
+      var j = i;
+      while (j < lines.length && /^\|/.test(lines[j])) { rows.push(lines[j]); j++; }
+      var cells = rows.map(aiMdCells);
+      var thead = '<thead><tr>' + cells[0].map(function (c) { return '<th>' + c + '</th>'; }).join('') + '</tr></thead>';
+      var tbody = cells.slice(2).map(function (r) {
+        return '<tr>' + r.map(function (c) { return '<td>' + c + '</td>'; }).join('') + '</tr>';
+      }).join('');
+      out.push('<table class="ai-md-table">' + thead + '<tbody>' + tbody + '</tbody></table>');
+      i = j;
+      continue;
+    }
+    var hm = /^(#{1,3})\s+(.+)$/.exec(ln);
+    if (hm) { out.push('<b>' + aiMdInline(hm[2]) + '</b>'); i++; continue; }
+    if (/^---+$/.test(ln.trim())) { out.push('<hr>'); i++; continue; }
+    if (/^&gt;\s?/.test(ln)) {
+      var quote = [];
+      while (i < lines.length && /^&gt;\s?/.test(lines[i])) { quote.push(lines[i].replace(/^&gt;\s?/, '')); i++; }
+      out.push('<blockquote>' + aiMdInline(quote.join('<br>')) + '</blockquote>');
+      continue;
+    }
+    if (/^\d+[.)]\s+/.test(ln)) {
+      var items = [];
+      while (i < lines.length && /^\d+[.)]\s+/.test(lines[i])) {
+        items.push('<li>' + aiMdInline(lines[i].replace(/^\d+[.)]\s+/, '')) + '</li>'); i++;
+      }
+      out.push('<ol>' + items.join('') + '</ol>');
+      continue;
+    }
+    if (/^[*-•]\s+/.test(ln)) {
+      var items2 = [];
+      while (i < lines.length && /^[*-•]\s+/.test(lines[i])) {
+        items2.push('<li>' + aiMdInline(lines[i].replace(/^[*-•]\s+/, '')) + '</li>'); i++;
+      }
+      out.push('<ul>' + items2.join('') + '</ul>');
+      continue;
+    }
+    if (ln.trim() === '') { i++; continue; }
+    out.push(aiMdInline(ln));
+    i++;
+  }
+  return out.join('<br>');
 }
 
 function aiScrollChatBottom(focusInput) {
@@ -83,10 +171,34 @@ function aiScrollChatBottom(focusInput) {
   }, 30);
 }
 
+var AI_TAB_LEGACY = { overview: 'chat', insights: 'chat', tasks: 'approvals', knowledge: 'settings', history: 'chat' };
+
 function aiSetTab(tab) {
-  aiState.tab = tab;
-  if (typeof renderPage === 'function') renderPage();
-  if (tab === 'chat') aiScrollChatBottom(true);
+  // v182 UX: 4 tabs only (chat / approvals / agents / settings). Old 9-tab
+  // names keep working via this map so no caller breaks.
+  var next = AI_TAB_LEGACY[tab] || tab;
+  if (['chat', 'approvals', 'agents', 'settings'].indexOf(next) === -1) next = 'chat';
+  aiState.tab = next;
+  // Targeted update (fast UI): re-render ONLY the AI Center subtree instead
+  // of the whole app. No network wait — data refreshes in the background.
+  aiRerenderCenter();
+  if (next === 'approvals' || next === 'settings') {
+    aiRefreshDashboard();
+    if (next === 'settings') aiRefreshPermissions();
+  }
+  if (next === 'chat') aiScrollChatBottom(true);
+}
+
+// Event delegation for the tab strip + quick-prompt chips: ONE handler on the
+// container instead of a handler per button (fast UI, survives re-renders).
+function aiTabBarClick(ev) {
+  var t = ev && ev.target && ev.target.closest ? ev.target.closest('[data-ai-tab]') : null;
+  if (t) aiSetTab(t.getAttribute('data-ai-tab'));
+}
+
+function aiQuickChipsClick(ev) {
+  var t = ev && ev.target && ev.target.closest ? ev.target.closest('[data-ai-qp]') : null;
+  if (t) aiQuickPromptIdx(parseInt(t.getAttribute('data-ai-qp'), 10));
 }
 
 function aiNewChat() {
@@ -172,6 +284,11 @@ function aiStopVoice() {
 
 function aiToggleVoice(targetInputId) {
   var hi = typeof state !== 'undefined' && state.lang === 'hi';
+  // v182 Phase 4: debounce — a double-tap on the mic must not start/stop
+  // two recognition sessions back to back.
+  var _now = Date.now();
+  if (_now - _aiVoiceLastToggle < 400) return;
+  _aiVoiceLastToggle = _now;
   if (aiState.listening) {
     aiStopVoice();
     if (typeof renderPage === 'function') renderPage();
@@ -441,7 +558,13 @@ function aiSendChat(e) {
     message: msg,
     agent: aiState.agent,
     conversationId: aiState.conversationId || undefined,
-    lang: (typeof state !== 'undefined' && state.lang === 'hi') ? 'hi' : 'en'
+    lang: (typeof state !== 'undefined' && state.lang === 'hi') ? 'hi' : 'en',
+    // v182 Phase 0 defects #2/#3/#11: send school context with every call.
+    // Informational only — the server anchors on its own DB/clock and never
+    // trusts these values for identity (see _shared/auth.ts).
+    schoolName: (typeof db !== 'undefined' && db.profile && db.profile.name) || '',
+    schoolCode: (typeof db !== 'undefined' && db.profile && db.profile.schoolCode) || '',
+    todayIst: aiIstToday().iso
   }).then(function (r) {
     aiState.sending = false;
     if (r.ok && r.data && r.data.ok) {
@@ -454,11 +577,14 @@ function aiSendChat(e) {
         sender: 'assistant',
         agent: r.data.agent || aiState.agent,
         content: r.data.reply || '',
-        stagedApproval: r.data.stagedApproval || null
+        stagedApproval: r.data.stagedApproval || null,
+        toolCalls: r.data.toolCalls || null
       });
       if (typeof renderPage === 'function') renderPage();
       aiScrollChatBottom(true);
       if (aiState.autoSpeak) aiSpeakMsg(aiState.messages.length - 1);
+      // Sync the usage counter from the server so it never lies (defect #10).
+      aiRefreshDashboard();
     } else {
       var errCode = (r.data && r.data.error) || ('HTTP ' + r.status);
       var needRelogin = (errCode === 'session_expired_relogin' || errCode === 'unauthorized' || errCode === 'no_active_cloud_session');
@@ -499,7 +625,7 @@ function aiDecideApproval(approvalId, decision) {
       });
       aiState.messages = (aiState.messages || []).map(function (m) {
         if (m.stagedApproval && m.stagedApproval.id === approvalId) {
-          return Object.assign({}, m, { stagedApproval: Object.assign({}, m.stagedApproval, { status: newStatus }) });
+          return Object.assign({}, m, { stagedApproval: Object.assign({}, m.stagedApproval, { status: newStatus, verified: r.data.verified === true, draftOnly: r.data.draftOnly === true }) });
         }
         return m;
       });
@@ -532,6 +658,78 @@ function aiRefreshDashboard() {
     }
   }).catch(function () {
     aiState.loadingDash = false;
+  });
+}
+
+// v182 Phase 3: 3-state automation permissions (Ask / Always Allow / Not
+// Allow, default Ask) + global kill switch. Optimistic UI: the button flips
+// at once, the server confirms after; on failure the old value comes back.
+function aiRerenderCenter() {
+  var root = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('aiCenterRoot') : null;
+  if (root && typeof root.outerHTML === 'string') {
+    root.outerHTML = aiCenterPage();
+  } else if (typeof renderPage === 'function') {
+    renderPage();
+  }
+}
+
+function aiRefreshPermissions() {
+  var baseUrl = (typeof SB_URL !== 'undefined' && SB_URL) ? SB_URL.replace(/\/+$/, '') : '';
+  if (!baseUrl || aiState.permissions.loading) return;
+  aiState.permissions.loading = true;
+  aiFetchJsonWithRetry(baseUrl + '/functions/v1/ai-permissions', 'GET').then(function (r) {
+    aiState.permissions.loading = false;
+    var d = r && r.data;
+    if (r.ok && d && d.ok) {
+      aiState.permissions.tasks = d.permissions || {};
+      aiState.permissions.paused = d.paused === true;
+      aiState.permissions.loaded = true;
+      if (aiState.tab === 'settings') aiRerenderCenter();
+    }
+  }).catch(function () {
+    aiState.permissions.loading = false;
+  });
+}
+
+function aiSetTaskPermission(taskKey, permission) {
+  var prev = (aiState.permissions.tasks || {})[taskKey] || 'ask';
+  aiState.permissions.tasks = Object.assign({}, aiState.permissions.tasks, { [taskKey]: permission });
+  aiRerenderCenter();
+  var baseUrl = (typeof SB_URL !== 'undefined' && SB_URL) ? SB_URL.replace(/\/+$/, '') : '';
+  if (!baseUrl) return;
+  aiFetchJsonWithRetry(baseUrl + '/functions/v1/ai-permissions', 'POST', { taskKey: taskKey, permission: permission }).then(function (r) {
+    if (r.ok && r.data && r.data.ok) {
+      if (typeof toast === 'function') toast('✓ Permission saved');
+    } else {
+      aiState.permissions.tasks = Object.assign({}, aiState.permissions.tasks, { [taskKey]: prev });
+      aiRerenderCenter();
+      if (typeof toast === 'function') toast(aiFriendlyError((r.data && r.data.error) || 'failed'));
+    }
+  }).catch(function () {
+    aiState.permissions.tasks = Object.assign({}, aiState.permissions.tasks, { [taskKey]: prev });
+    aiRerenderCenter();
+    if (typeof toast === 'function') toast('Network error');
+  });
+}
+
+function aiSetKillSwitch(paused) {
+  var prev = aiState.permissions.paused;
+  aiState.permissions.paused = paused;
+  aiRerenderCenter();
+  var baseUrl = (typeof SB_URL !== 'undefined' && SB_URL) ? SB_URL.replace(/\/+$/, '') : '';
+  if (!baseUrl) return;
+  aiFetchJsonWithRetry(baseUrl + '/functions/v1/ai-permissions', 'POST', { paused: paused }).then(function (r) {
+    if (r.ok && r.data && r.data.ok) {
+      if (typeof toast === 'function') toast(paused ? '⏸ All automation paused' : '▶ Automation resumed');
+    } else {
+      aiState.permissions.paused = prev;
+      aiRerenderCenter();
+      if (typeof toast === 'function') toast(aiFriendlyError((r.data && r.data.error) || 'failed'));
+    }
+  }).catch(function () {
+    aiState.permissions.paused = prev;
+    aiRerenderCenter();
+    if (typeof toast === 'function') toast('Network error');
   });
 }
 
@@ -608,6 +806,7 @@ function aiEnsureLoaded() {
     if (!key || aiState.loadedKey === key) return;
     aiState.loadedKey = key;
     aiRefreshDashboard();
+    aiRefreshPermissions();
   } catch (e) {}
 }
 
@@ -635,7 +834,15 @@ function aiRenderStagedApprovalBox(ap, hi) {
   } else if (st === 'executed' && canAct) {
     btns = '<div class="toolbar mt-8"><button type="button" class="btn ghost sm" onclick="aiDecideApproval(\'' + esc(ap.id) + '\',\'rollback\')">↩ ' + (hi ? 'वापस लें (Rollback)' : 'Rollback') + '</button></div>';
   }
-  return '<div class="notice mt-10"><div class="head-row"><b>🛡️ ' + esc(ap.preview_summary || ap.action_type || 'Proposed Action') + '</b><span class="badge ' + badge + '">' + esc(st) + '</span></div>' + btns + '</div>';
+  // Phase 1: show the verification evidence on the card itself — a write is
+  // only reported done after it was re-read from the database.
+  var verifyLine = '';
+  if (st === 'executed' && ap.draftOnly) {
+    verifyLine = '<div class="muted mt-8">✓ ' + (hi ? 'ड्राफ्ट अप्रूव हुआ — कुछ भी भेजा नहीं गया।' : 'Draft approved — nothing was sent.') + '</div>';
+  } else if (st === 'executed' && ap.verified) {
+    verifyLine = '<div class="muted mt-8">✓ ' + (hi ? 'डेटाबेस में सत्यापित — काम हो गया।' : 'Verified in the database — done.') + '</div>';
+  }
+  return '<div class="notice mt-10"><div class="head-row"><b>🛡️ ' + esc(ap.preview_summary || ap.action_type || 'Proposed Action') + '</b><span class="badge ' + badge + '">' + esc(st) + '</span></div>' + verifyLine + btns + '</div>';
 }
 
 function aiVoiceControlsHtml(inputId, hi) {
@@ -652,24 +859,23 @@ function aiVoiceStatusHtml(hi) {
 }
 
 function aiCenterPage() {
+  // v182 UX: 4 tabs only (chat / approvals / agents / settings). Legacy 9-tab
+  // names map here too (not just in aiSetTab) so direct aiState.tab assignment
+  // in tests and old callers keeps working.
+  aiState.tab = AI_TAB_LEGACY[aiState.tab] || aiState.tab;
   aiEnsureLoaded();
   var hi = typeof state !== 'undefined' && state.lang === 'hi';
   var allowed = aiAllowedAgents();
   var m = aiRealSchoolMetrics();
   var pendApprCount = (aiState.approvals || []).filter(function (a) { return a.status === 'pending'; }).length;
   var tabs = [
-    ['overview',  '🏠 ' + (hi ? 'होम हब' : 'Command Center')],
-    ['chat',      '💬 ' + (hi ? 'AI चैट' : 'AI Chat')],
+    ['chat',      '💬 ' + (hi ? 'चैट' : 'Chat')],
     ['approvals', '🛡️ ' + (hi ? 'अप्रूवल' : 'Approvals') + (pendApprCount ? ' (' + pendApprCount + ')' : '')],
-    ['knowledge', '📚 ' + (hi ? 'नॉलेज बेस' : 'Knowledge')],
     ['agents',    '🤖 ' + (hi ? 'एजेंट्स' : 'Agents')],
-    ['insights',  '📊 ' + (hi ? 'इनसाइट्स' : 'Insights')],
-    ['tasks',     '✅ ' + (hi ? 'टास्क्स' : 'Tasks')],
-    ['history',   '🕘 ' + (hi ? 'हिस्ट्री' : 'History')],
     ['settings',  '⚙️ ' + (hi ? 'सेटिंग्स' : 'Settings')]
   ];
-  var tabBar = '<div class="tabs mb-12">' + tabs.map(function (tb) {
-    return '<button type="button" class="tab-btn' + (aiState.tab === tb[0] ? ' on' : '') + '" onclick="aiSetTab(\'' + tb[0] + '\')">' + esc(tb[1]) + '</button>';
+  var tabBar = '<div class="tabs mb-12" onclick="aiTabBarClick(event)">' + tabs.map(function (tb) {
+    return '<button type="button" class="tab-btn' + (aiState.tab === tb[0] ? ' on' : '') + '" data-ai-tab="' + tb[0] + '">' + esc(tb[1]) + '</button>';
   }).join('') + '</div>';
 
   var hero = '<div class="ai-hero"><div><span class="ai-badge">✨ ENTERPRISE AI OS • VOICE + TEXT</span><h2>' + (hi ? 'School Saathi AI कमांड सेंटर' : 'School Saathi AI Command Center') + '</h2>' +
@@ -678,7 +884,7 @@ function aiCenterPage() {
     '<button type="button" class="btn ghost" style="color:#fff;border-color:rgba(255,255,255,.35)" onclick="aiSetTab(\'chat\')">💬 ' + (hi ? 'चैट खोलें' : 'Open Chat') + '</button></div></div>';
 
   var content = '';
-  if (aiState.tab === 'overview') {
+  if (aiState.tab === 'chat') {
     var omniCard = '<div class="ai-omni-card">' +
       '<div class="ai-omni-head"><div class="ai-omni-title">🎙️ ' + (hi ? 'एक ही जगह से बोलें या टाइप करें' : 'Speak or Type Anything — All Agents Auto-Routed') + '</div>' +
       '<button type="button" class="ai-mini-btn" onclick="aiToggleAutoSpeak()">' + (aiState.autoSpeak ? '🔊 ' + (hi ? 'ऑटो-स्पीक चालू' : 'Auto-Speak ON') : '🔇 ' + (hi ? 'ऑटो-स्पीक बंद' : 'Auto-Speak OFF')) + '</button></div>' +
@@ -695,7 +901,7 @@ function aiCenterPage() {
       AI_QUICK_PROMPTS.forEach(function (q, idx) {
         if (q.cat === cat.id && allowed.some(function (a) { return a.id === q.ag; })) {
           var txt = hi ? q.hi : q.en;
-          items.push('<button type="button" class="ai-prompt-chip" onclick="aiQuickPromptIdx(' + idx + ')">✨ ' + esc(txt) + '</button>');
+          items.push('<button type="button" class="ai-prompt-chip" data-ai-qp="' + idx + '">✨ ' + esc(txt) + '</button>');
         }
       });
       if (!items.length) return '';
@@ -703,18 +909,27 @@ function aiCenterPage() {
     }).filter(Boolean).join('');
 
     var quickSection = catCardsHtml
-      ? '<div class="ai-cat-grid">' + catCardsHtml + '</div>'
-      : '<div class="card"><button type="button" class="ai-prompt-chip" onclick="aiSetTab(\'chat\')">💬 ' + (hi ? 'अपने बच्चे की उपस्थिति, होमवर्क और फीस के बारे में पूछें' : 'Ask about your child\'s attendance, homework & fees') + '</button></div>';
+      ? '<div class="ai-cat-grid" onclick="aiQuickChipsClick(event)">' + catCardsHtml + '</div>'
+      : '<div class="card"><button type="button" class="ai-prompt-chip" onclick="aiScrollChatBottom(true)">💬 ' + (hi ? 'अपने बच्चे की उपस्थिति, होमवर्क और फीस के बारे में पूछें' : 'Ask about your child\'s attendance, homework & fees') + '</button></div>';
 
-    content = omniCard +
+    var statsHtml = '<div class="stats">' +
+      '<div class="stat"><div class="ic blue">🎒</div><div><div class="lbl">' + (hi ? 'नामांकित छात्र' : 'Enrolled Students') + '</div><div class="val">' + m.students + '</div></div></div>' +
+      '<div class="stat"><div class="ic green">💰</div><div><div class="lbl">' + (hi ? 'कुल फीस वसूली' : 'Fees Collected') + '</div><div class="val">' + (typeof inr === 'function' ? inr(m.collected) : '₹' + m.collected) + '</div></div></div>' +
+      '<div class="stat"><div class="ic orange">⏳</div><div><div class="lbl">' + (hi ? 'बकाया फीस' : 'Pending Dues') + '</div><div class="val">' + (typeof inr === 'function' ? inr(m.pending) : '₹' + m.pending) + '</div></div></div>' +
+      '<div class="stat" style="cursor:pointer" onclick="aiSetTab(\'approvals\')"><div class="ic blue">🛡️</div><div><div class="lbl">' + (hi ? 'पेंडिंग अप्रूवल' : 'Pending Approvals') + '</div><div class="val">' + pendApprCount + '</div></div></div>' +
+    '</div>';
+
+    // Insights (old Insights tab) are now summary cards on the main Chat view.
+    var totalFees = m.collected + m.pending;
+    var feePct = totalFees > 0 ? Math.round((m.collected / totalFees) * 100) : null;
+    var insightsStrip = '<div class="ai-insights-head">📊 ' + (hi ? 'लाइव स्कूल इनसाइट्स (असली डेटा)' : 'Live School Insights (Real Data Only)') + '</div>' +
       '<div class="stats">' +
-        '<div class="stat"><div class="ic blue">🎒</div><div><div class="lbl">' + (hi ? 'नामांकित छात्र' : 'Enrolled Students') + '</div><div class="val">' + m.students + '</div></div></div>' +
-        '<div class="stat"><div class="ic green">💰</div><div><div class="lbl">' + (hi ? 'कुल फीस वसूली' : 'Fees Collected') + '</div><div class="val">' + (typeof inr === 'function' ? inr(m.collected) : '₹' + m.collected) + '</div></div></div>' +
-        '<div class="stat"><div class="ic orange">⏳</div><div><div class="lbl">' + (hi ? 'बकाया फीस' : 'Pending Dues') + '</div><div class="val">' + (typeof inr === 'function' ? inr(m.pending) : '₹' + m.pending) + '</div></div></div>' +
-        '<div class="stat" style="cursor:pointer" onclick="aiSetTab(\'approvals\')"><div class="ic blue">🛡️</div><div><div class="lbl">' + (hi ? 'पेंडिंग अप्रूवल' : 'Pending Approvals') + '</div><div class="val">' + pendApprCount + '</div></div></div>' +
-      '</div>' +
-      quickSection;
-  } else if (aiState.tab === 'chat') {
+      '<div class="stat"><div class="ic green">📈</div><div><div class="lbl">' + (hi ? 'फीस वसूली दर' : 'Fee Collection Rate') + '</div><div class="val">' + (feePct !== null ? feePct + '%' : '—') + '</div></div></div>' +
+      '<div class="stat"><div class="ic blue">🗓️</div><div><div class="lbl">' + (hi ? 'अटेंडेंस दर्ज दिन' : 'Attendance Days Recorded') + '</div><div class="val">' + m.attDays + '</div></div></div>' +
+      '<div class="stat"><div class="ic orange">⏳</div><div><div class="lbl">' + (hi ? 'पेंडिंग एडमिशन आवेदन' : 'Pending Admission Requests') + '</div><div class="val">' + m.pendAdm + '</div></div></div>' +
+      '<div class="stat"><div class="ic blue">📢</div><div><div class="lbl">' + (hi ? 'सक्रिय नोटिस' : 'Active Notices') + '</div><div class="val">' + m.notices + '</div></div></div>' +
+    '</div>';
+
     var agentOpts = '<option value="auto"' + (aiState.agent === 'auto' ? ' selected' : '') + '>' + (hi ? '✨ ऑटो-रूट (सही एजेंट अपने-आप चुनें)' : '✨ Auto-Route (Orchestrator)') + '</option>' +
       allowed.map(function (a) {
         return '<option value="' + a.id + '"' + (aiState.agent === a.id ? ' selected' : '') + '>' + a.ic + ' ' + esc(hi ? a.hi : a.en) + '</option>';
@@ -726,17 +941,21 @@ function aiCenterPage() {
             ? '<div class="mt-8"><button type="button" class="btn sm" onclick="logout()">🔑 ' + (hi ? 'फिर से लॉगिन करें' : 'Sign In Again') + '</button></div>'
             : '';
           var apprCard = (!isU && ms.stagedApproval) ? aiRenderStagedApprovalBox(ms.stagedApproval, hi) : '';
+          // CORE loop: show which tools ran (verified DB values) — action cards.
+          var toolLine = (!isU && ms.toolCalls && ms.toolCalls.length)
+            ? '<div class="ai-msg-actions"><span class="muted">🔧 ' + ms.toolCalls.map(function (tc) { return esc(tc.name) + (tc.staged ? ' ✓ staged for approval' : tc.executed ? ' ✓ done' : tc.ok ? ' ✓' : ' ✕'); }).join(' • ') + '</span></div>'
+            : '';
           var actions = !isU && ms.agent !== 'system'
             ? '<div class="ai-msg-actions">' +
                 '<button type="button" class="ai-mini-btn" onclick="aiSpeakMsg(' + idx + ')">' + (aiState.speakingIdx === idx ? '⏹ ' + (hi ? 'रोकें' : 'Stop') : '🔊 ' + (hi ? 'सुनें' : 'Listen')) + '</button>' +
                 '<button type="button" class="ai-mini-btn" onclick="aiCopyMsg(' + idx + ')">📋 ' + (hi ? 'कॉपी' : 'Copy') + '</button>' +
               '</div>'
             : '';
-          return '<div class="ai-msg ' + (isU ? 'user' : 'bot') + '"><div class="ai-msg-meta">' + (isU ? (hi ? 'आप' : 'You') : ('🤖 ' + esc(ms.agent || 'AI'))) + '</div><div class="ai-msg-body">' + aiRenderSafeMd(ms.content) + relog + apprCard + actions + '</div></div>';
+          return '<div class="ai-msg ' + (isU ? 'user' : 'bot') + '"><div class="ai-msg-meta">' + (isU ? (hi ? 'आप' : 'You') : ('🤖 ' + esc(ms.agent || 'AI'))) + '</div><div class="ai-msg-body">' + aiRenderSafeMd(ms.content) + relog + apprCard + toolLine + actions + '</div></div>';
         }).join('')
       : '<div class="empty">' + (hi ? '🎤 माइक दबाकर बोलें या नीचे लिखें — जैसे "आज की रिपोर्ट दो" या "शीतकालीन अवकाश का नोटिस लिखो"। छात्रों का आधार/फ़ोन अपने-आप सुरक्षित रहता है।' : 'Tap 🎤 Speak or type below — e.g. "Give today\'s school briefing" or "Draft a winter holiday notice in Hindi and English". Student PII is automatically redacted.') + '</div>';
-    content = '<div class="card"><div class="head-row"><h3>💬 ' + (hi ? 'AI चैट (वॉइस + टेक्स्ट)' : 'AI Chat (Voice + Text)') + '</h3>' +
-      '<div class="toolbar"><select aria-label="Select AI Agent" onchange="aiState.agent=this.value" style="max-width:210px">' + agentOpts + '</select>' +
+    var chatCard = '<div class="card"><div class="head-row"><h3>💬 ' + (hi ? 'AI चैट (वॉइस + टेक्स्ट)' : 'AI Chat (Voice + Text)') + '</h3>' +
+      '<div class="toolbar"><select aria-label="Select AI Agent" onchange="aiState.agent=this.value" style="flex:1 1 140px;min-width:0;max-width:210px">' + agentOpts + '</select>' +
       '<button type="button" class="btn ghost sm" onclick="aiToggleAutoSpeak()">' + (aiState.autoSpeak ? '🔊 ON' : '🔇 OFF') + '</button>' +
       (aiState.messages.length ? '<button type="button" class="btn ghost sm" onclick="aiNewChat()">+ ' + (hi ? 'नई चैट' : 'New Chat') + '</button>' : '') +
       '</div></div>' +
@@ -748,28 +967,18 @@ function aiCenterPage() {
       '</form>' +
       aiVoiceStatusHtml(hi) +
     '</div>';
-  } else if (aiState.tab === 'agents') {
-    content = '<div class="ai-agent-grid">' + AI_AGENTS_META.map(function (a) {
-      var ok = allowed.some(function (x) { return x.id === a.id; });
-      return '<div class="card ai-agent-card"><div class="head-row"><span class="ai-agent-ic">' + a.ic + '</span><span class="badge ' + (ok ? 'green' : 'grey') + '">' + (ok ? (hi ? 'उपलब्ध' : 'Available') : (hi ? 'रोल सीमित' : 'Role Restricted')) + '</span></div>' +
-        '<h3>' + esc(hi ? a.hi : a.en) + '</h3><p class="muted">' + esc(hi ? a.descHi : a.descEn) + '</p>' +
-        (ok ? '<button type="button" class="btn ghost sm mt-10" onclick="aiPickAgent(\'' + a.id + '\')">' + (hi ? 'चैट शुरू करें →' : 'Open Chat →') + '</button>' : '') +
-      '</div>';
-    }).join('') + '</div>';
-  } else if (aiState.tab === 'insights') {
-    var totalFees = m.collected + m.pending;
-    var feePct = totalFees > 0 ? Math.round((m.collected / totalFees) * 100) : null;
-    content = '<div class="card"><h3>📊 ' + (hi ? 'लाइव स्कूल इनसाइट्स (असली डेटा)' : 'Live School Insights (Real Data Only)') + '</h3>' +
-      '<div class="kv"><b>' + (hi ? 'नामांकित छात्र' : 'Enrolled Students') + '</b><span>' + m.students + '</span></div>' +
-      '<div class="kv"><b>' + (hi ? 'फीस वसूली दर' : 'Fee Collection Rate') + '</b><span>' + (feePct !== null ? feePct + '%' : '—') + '</span></div>' +
-      '<div class="kv"><b>' + (hi ? 'अटेंडेंस दर्ज दिन' : 'Attendance Days Recorded') + '</b><span>' + m.attDays + '</span></div>' +
-      '<div class="kv"><b>' + (hi ? 'पेंडिंग एडमिशन आवेदन' : 'Pending Admission Requests') + '</b><span>' + m.pendAdm + '</span></div>' +
-      '<div class="kv"><b>' + (hi ? 'सक्रिय नोटिस' : 'Active Notices') + '</b><span>' + m.notices + '</span></div>' +
+
+    // History (old History tab) lives inside Chat now.
+    var histRows = (aiState.history || []).map(function (cv) {
+      var dt = cv.updated_at ? String(cv.updated_at).slice(0, 10) : '';
+      return '<div class="notice"><div class="head-row"><div><b>' + esc(cv.title || 'Conversation') + '</b><div class="muted">' + esc(cv.active_agent || 'auto') + (dt ? ' • ' + esc(dt) : '') + '</div></div>' +
+        '<button type="button" class="btn ghost sm" onclick="aiOpenConversation(\'' + esc(cv.id) + '\')">' + (hi ? 'खोलें →' : 'Open →') + '</button></div></div>';
+    }).join('');
+    var historyCard = '<div class="card"><div class="head-row"><h3>🕘 ' + (hi ? 'पिछली बातचीत' : 'Previous Conversations') + '</h3><button type="button" class="btn ghost sm" onclick="aiRefreshDashboard()">↻ ' + (hi ? 'रिफ्रेश' : 'Refresh') + '</button></div>' +
+      (histRows ? histRows : (aiState.messages.length ? '<p class="muted">' + aiState.messages.length + ' messages in current session.</p>' : '<div class="empty">' + (hi ? 'अभी कोई पिछली AI बातचीत नहीं है।' : 'No previous AI conversations yet.') + '</div>')) +
     '</div>';
-  } else if (aiState.tab === 'tasks') {
-    content = '<div class="card"><div class="head-row"><h3>✅ ' + (hi ? 'AI टास्क्स' : 'AI Tasks') + '</h3><button type="button" class="btn ghost sm" onclick="aiRefreshDashboard()">↻ ' + (hi ? 'रिफ्रेश' : 'Refresh') + '</button></div>' +
-      (aiState.tasks.length ? aiState.tasks.map(function (tk) { return '<div class="notice"><div class="head-row"><b>' + esc(tk.title) + '</b><span class="badge blue">' + esc(tk.status || 'open') + '</span></div></div>'; }).join('') : '<div class="empty">' + (hi ? 'अभी कोई AI टास्क नहीं है।' : 'No AI tasks created yet.') + '</div>') +
-    '</div>';
+
+    content = omniCard + statsHtml + insightsStrip + quickSection + chatCard + historyCard;
   } else if (aiState.tab === 'approvals') {
     var apprHtml = aiState.approvals.length
       ? aiState.approvals.map(function (ap) {
@@ -782,10 +991,37 @@ function aiCenterPage() {
           return '<div class="notice"><div class="head-row"><b>' + esc(ap.action_type || 'Action') + '</b><span class="badge ' + badge + '">' + esc(ap.status || 'pending') + '</span></div><p>' + esc(ap.preview_summary || '') + '</p>' + btns + '</div>';
         }).join('')
       : '<div class="empty">' + (hi ? 'अभी कोई पेंडिंग अप्रूवल नहीं है।' : 'No pending AI actions awaiting approval.') + '</div>';
+    // AI Tasks (old Tasks tab) fold into Approvals — one queue to watch.
+    var tasksHtml = '<div class="card"><div class="head-row"><h3>✅ ' + (hi ? 'AI टास्क्स' : 'AI Tasks') + '</h3><button type="button" class="btn ghost sm" onclick="aiRefreshDashboard()">↻ ' + (hi ? 'रिफ्रेश' : 'Refresh') + '</button></div>' +
+      (aiState.tasks.length ? aiState.tasks.map(function (tk) { return '<div class="notice"><div class="head-row"><b>' + esc(tk.title) + '</b><span class="badge blue">' + esc(tk.status || 'open') + '</span></div></div>'; }).join('') : '<div class="empty">' + (hi ? 'अभी कोई AI टास्क नहीं है।' : 'No AI tasks created yet.') + '</div>') +
+    '</div>';
     content = '<div class="card"><div class="head-row"><h3>🛡️ ' + (hi ? 'पेंडिंग अप्रूवल (Human-in-the-Loop)' : 'Pending Approvals (Human-in-the-Loop)') + '</h3><button type="button" class="btn ghost sm" onclick="aiRefreshDashboard()">↻ ' + (hi ? 'रिफ्रेश' : 'Refresh') + '</button></div>' +
       '<p class="card-sub">' + (hi ? 'AI द्वारा प्रस्तावित नोटिस, होमवर्क या कार्य आपकी अनुमति के बिना कभी लागू नहीं होते।' : 'AI-proposed notices, homework, and updates are staged here and never execute without explicit admin approval.') + '</p>' +
-      apprHtml + '</div>';
-  } else if (aiState.tab === 'knowledge') {
+      apprHtml + '</div>' + tasksHtml;
+  } else if (aiState.tab === 'agents') {
+    content = '<div class="ai-agent-grid">' + AI_AGENTS_META.map(function (a) {
+      var ok = allowed.some(function (x) { return x.id === a.id; });
+      return '<div class="card ai-agent-card"><div class="head-row"><span class="ai-agent-ic">' + a.ic + '</span><span class="badge ' + (ok ? 'green' : 'grey') + '">' + (ok ? (hi ? 'उपलब्ध' : 'Available') : (hi ? 'रोल सीमित' : 'Role Restricted')) + '</span></div>' +
+        '<h3>' + esc(hi ? a.hi : a.en) + '</h3><p class="muted">' + esc(hi ? a.descHi : a.descEn) + '</p>' +
+        (ok ? '<button type="button" class="btn ghost sm mt-10" onclick="aiPickAgent(\'' + a.id + '\')">' + (hi ? 'चैट शुरू करें →' : 'Open Chat →') + '</button>' : '') +
+      '</div>';
+    }).join('') + '</div>';
+  } else {
+    // Settings: Usage (+ model / key / latency, v182 defect #10), Automation
+    // Permissions (Phase 3: Ask / Always Allow / Not Allow + kill switch),
+    // and Knowledge Base (old Knowledge tab).
+    var usageCard = '<div class="card"><div class="head-row"><h3>⚙️ ' + (hi ? 'AI यूज़ेज और सुरक्षा सेटिंग्स' : 'AI Usage & Security Settings') + '</h3><button type="button" class="btn ghost sm" onclick="aiRefreshDashboard()">↻ ' + (hi ? 'रिफ्रेश' : 'Refresh') + '</button></div>' +
+      '<div class="kv"><b>' + (hi ? 'मासिक उपयोग' : 'Monthly Requests') + '</b><span>' + aiState.usage.monthCount + ' / ' + aiState.usage.cap + '</span></div>' +
+      '<div class="kv"><b>' + (hi ? 'अनुमानित लागत (USD)' : 'Estimated Cost (USD)') + '</b><span>$' + Number(aiState.usage.estCostUsd || 0).toFixed(4) + '</span></div>' +
+      '<div class="kv"><b>' + (hi ? 'AI मॉडल' : 'AI Model') + '</b><span>' + esc(aiState.usage.model || '—') + '</span></div>' +
+      '<div class="kv"><b>' + (hi ? 'AI कुंजी स्थिति' : 'AI Key Status') + '</b><span><span class="badge ' + (aiState.usage.keyConfigured ? 'green' : 'red') + '">' + (aiState.usage.keyConfigured ? (hi ? 'सेट है' : 'Configured') : (hi ? 'सेट नहीं है' : 'Not configured')) + '</span></span></div>' +
+      '<div class="kv"><b>' + (hi ? 'पिछला जवाब समय' : 'Last Reply Latency') + '</b><span>' + (aiState.usage.lastLatencyMs ? Math.round(aiState.usage.lastLatencyMs) + ' ms' : '—') + '</span></div>' +
+      '<div class="kv"><b>' + (hi ? 'औसत जवाब समय (माह)' : 'Avg Reply Latency (Month)') + '</b><span>' + (aiState.usage.avgLatencyMs ? Math.round(aiState.usage.avgLatencyMs) + ' ms' : '—') + '</span></div>' +
+      '<div class="kv"><b>' + (hi ? 'वॉइस इनपुट भाषा' : 'Voice Input Language') + '</b><span>' + (aiGetVoiceLang() === 'hi-IN' ? '🇮🇳 Hindi (hi-IN)' : '🇬🇧 English (en-IN)') + '</span></div>' +
+      '<div class="kv"><b>' + (hi ? 'PII सुरक्षा (Redaction)' : 'PII Redaction') + '</b><span><span class="badge green">' + (hi ? 'सक्रिय (आधार/फ़ोन सुरक्षित)' : 'Active (Aadhaar/Phone stripped)') + '</span></span></div>' +
+      '<div class="kv"><b>' + (hi ? 'API कुंजी सुरक्षा' : 'API Key Storage') + '</b><span>' + (hi ? 'केवल सर्वर-साइड Supabase Secret' : 'Server-side Supabase Secrets only') + '</span></div>' +
+      '<div class="kv"><b>' + (hi ? 'अप्रूवल सुरक्षा' : 'Write Protection') + '</b><span>' + (hi ? 'हर संवेदनशील कार्य के लिए मानव अनुमोदन अनिवार्य' : 'Explicit approval required for all write actions') + '</span></div>' +
+    '</div>';
     var canUpload = state.role === 'school' || state.role === 'principal';
     var upForm = canUpload
       ? '<form class="form-grid mb-12" onsubmit="return aiUploadDoc(event)">' +
@@ -802,30 +1038,34 @@ function aiCenterPage() {
           return '<div class="notice"><div class="head-row"><b>' + esc(dc.title) + '</b><div class="toolbar"><span class="badge blue">' + esc(dc.category) + ' • ' + esc(dc.access_level) + '</span>' + delBtn + '</div></div></div>';
         }).join('')
       : '<div class="empty">' + (hi ? 'अभी कोई दस्तावेज़ अपलोड नहीं है।' : 'No school documents uploaded yet.') + '</div>';
-    content = '<div class="card"><h3>📚 ' + (hi ? 'स्कूल नॉलेज बेस (RAG + pgvector)' : 'School Knowledge Base (RAG + pgvector)') + '</h3>' +
+    var kbCard = '<div class="card"><h3>📚 ' + (hi ? 'स्कूल नॉलेज बेस (RAG + pgvector)' : 'School Knowledge Base (RAG + pgvector)') + '</h3>' +
       '<p class="card-sub">' + (hi ? 'स्कूल नियम, फीस स्ट्रक्चर और छुट्टियों की सूची अपलोड करें ताकि AI सटीक सोर्स के साथ जवाब दे।' : 'Upload school policies, fee structures, and holiday lists for tenant-isolated, source-grounded AI answers.') + '</p>' +
       upForm + docsHtml + '</div>';
-  } else if (aiState.tab === 'history') {
-    var histRows = (aiState.history || []).map(function (cv) {
-      var dt = cv.updated_at ? String(cv.updated_at).slice(0, 10) : '';
-      return '<div class="notice"><div class="head-row"><div><b>' + esc(cv.title || 'Conversation') + '</b><div class="muted">' + esc(cv.active_agent || 'auto') + (dt ? ' • ' + esc(dt) : '') + '</div></div>' +
-        '<button type="button" class="btn ghost sm" onclick="aiOpenConversation(\'' + esc(cv.id) + '\')">' + (hi ? 'खोलें →' : 'Open →') + '</button></div></div>';
+    // v182 Phase 3: 3-state automation permissions + global kill switch.
+    // Admin-only controls; other roles see a read-only note.
+    var canManagePerms = state.role === 'school' || state.role === 'principal';
+    var permRows = AI_AUTOMATION_TASKS.map(function (tk) {
+      var cur = (aiState.permissions.tasks || {})[tk.id] || 'ask';
+      var btns = ['ask', 'always_allow', 'not_allow'].map(function (mode) {
+        var lbl = mode === 'ask' ? (hi ? 'पूछें' : 'Ask') : mode === 'always_allow' ? (hi ? 'हमेशा अनुमति' : 'Always Allow') : (hi ? 'अनुमति नहीं' : 'Not Allow');
+        return '<button type="button" class="btn sm' + (cur === mode ? ' ai-gold-btn' : ' ghost') + '" onclick="aiSetTaskPermission(\'' + tk.id + '\',\'' + mode + '\')">' + lbl + '</button>';
+      }).join('');
+      return '<div class="notice"><div class="head-row"><div><b>' + esc(hi ? tk.hi : tk.en) + '</b><div class="muted">' + esc(hi ? tk.descHi : tk.descEn) + '</div></div><div class="toolbar">' + btns + '</div></div></div>';
     }).join('');
-    content = '<div class="card"><div class="head-row"><h3>🕘 ' + (hi ? 'बातचीत इतिहास' : 'Conversation History') + '</h3><button type="button" class="btn ghost sm" onclick="aiRefreshDashboard()">↻ ' + (hi ? 'रिफ्रेश' : 'Refresh') + '</button></div>' +
-      (histRows ? histRows : (aiState.messages.length ? '<p class="muted">' + aiState.messages.length + ' messages in current session.</p>' : '<div class="empty">' + (hi ? 'अभी कोई पिछली AI बातचीत नहीं है।' : 'No previous AI conversations yet.') + '</div>')) +
+    var killRow = canManagePerms
+      ? '<div class="notice"><div class="head-row"><div><b>⏸️ ' + (hi ? 'ग्लोबल किल स्विच — सारा ऑटोमेशन रोकें' : 'Global Kill Switch — Pause All Automation') + '</b><div class="muted">' + (hi ? 'चालू होने पर कोई भी शेड्यूल्ड कार्य नहीं चलेगा। पहले से बने ड्राफ्ट वैसे ही रहेंगे।' : 'When on, no scheduled task runs. Drafts already created stay as drafts.') + '</div></div>' +
+        '<button type="button" class="btn sm' + (aiState.permissions.paused ? ' ai-gold-btn' : ' danger') + '" onclick="aiSetKillSwitch(' + (!aiState.permissions.paused) + ')">' + (aiState.permissions.paused ? (hi ? '▶ फिर से चालू करें' : '▶ Resume All') : (hi ? '⏸ सब रोकें' : '⏸ Pause All')) + '</button></div></div>'
+      : '';
+    var permCard = '<div class="card"><div class="head-row"><h3>🛡️ ' + (hi ? 'ऑटोमेशन अनुमतियाँ (प्रति कार्य)' : 'Automation Permissions (Per Task)') + '</h3>' +
+      '<span class="badge ' + (aiState.permissions.paused ? 'red' : 'green') + '">' + (aiState.permissions.paused ? (hi ? 'सब रुका हुआ' : 'All Paused') : (hi ? 'चालू' : 'Active')) + '</span></div>' +
+      '<p class="card-sub">' + (hi ? 'हर ऑटोमेशन कार्य के लिए चुनें: पूछें (डिफ़ॉल्ट — हर बार अप्रूवल), हमेशा अनुमति (अपने-आप चले), या अनुमति नहीं (बंद)। चैट में लिखने वाले काम हमेशा अप्रूवल माँगते हैं — ये सेटिंग सिर्फ़ शेड्यूल्ड ऑटोमेशन के लिए है।' : 'Choose per automation task: Ask (default — approve every time), Always Allow (runs automatically), or Not Allow (disabled). Chat writes always ask for approval — these settings govern scheduled automation only.') + '</p>' +
+      killRow +
+      (canManagePerms ? permRows : '<div class="empty">' + (hi ? 'ऑटोमेशन अनुमतियाँ सिर्फ़ स्कूल एडमिन बदल सकता है।' : 'Only the school admin can change automation permissions.') + '</div>') +
     '</div>';
-  } else {
-    content = '<div class="card"><div class="head-row"><h3>⚙️ ' + (hi ? 'AI यूज़ेज और सुरक्षा सेटिंग्स' : 'AI Usage & Security Settings') + '</h3><button type="button" class="btn ghost sm" onclick="aiRefreshDashboard()">↻ ' + (hi ? 'रिफ्रेश' : 'Refresh') + '</button></div>' +
-      '<div class="kv"><b>' + (hi ? 'मासिक उपयोग' : 'Monthly Requests') + '</b><span>' + aiState.usage.monthCount + ' / ' + aiState.usage.cap + '</span></div>' +
-      '<div class="kv"><b>' + (hi ? 'अनुमानित लागत (USD)' : 'Estimated Cost (USD)') + '</b><span>$' + Number(aiState.usage.estCostUsd || 0).toFixed(4) + '</span></div>' +
-      '<div class="kv"><b>' + (hi ? 'वॉइस इनपुट भाषा' : 'Voice Input Language') + '</b><span>' + (aiGetVoiceLang() === 'hi-IN' ? '🇮🇳 Hindi (hi-IN)' : '🇬🇧 English (en-IN)') + '</span></div>' +
-      '<div class="kv"><b>' + (hi ? 'PII सुरक्षा (Redaction)' : 'PII Redaction') + '</b><span><span class="badge green">' + (hi ? 'सक्रिय (आधार/फ़ोन सुरक्षित)' : 'Active (Aadhaar/Phone stripped)') + '</span></span></div>' +
-      '<div class="kv"><b>' + (hi ? 'API कुंजी सुरक्षा' : 'API Key Storage') + '</b><span>' + (hi ? 'केवल सर्वर-साइड Supabase Secret' : 'Server-side Supabase Secrets only') + '</span></div>' +
-      '<div class="kv"><b>' + (hi ? 'अप्रूवल सुरक्षा' : 'Write Protection') + '</b><span>' + (hi ? 'हर संवेदनशील कार्य के लिए मानव अनुमोदन अनिवार्य' : 'Explicit approval required for all write actions') + '</span></div>' +
-    '</div>';
+    content = usageCard + permCard + kbCard;
   }
 
-  return hero + tabBar + content;
+  return '<div id="aiCenterRoot">' + hero + tabBar + content + '</div>';
 }
 
 // Register AI Command Center on all authorized role page maps (never superadmin/student)

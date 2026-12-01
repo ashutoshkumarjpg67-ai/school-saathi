@@ -101,6 +101,10 @@ const CHILD_TABLES = [
   'ss_ai_conversations',
   'ss_school_document_chunks',
   'ss_school_documents',
+  'ss_ai_memory',
+  'ss_ai_automation_settings',
+  'ss_ai_automation_global',
+  'ss_ai_automation_runs',
 ]
 
 // Storage buckets holding per-school objects, always under the

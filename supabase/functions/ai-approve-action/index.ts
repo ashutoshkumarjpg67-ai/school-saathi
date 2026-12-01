@@ -3,6 +3,7 @@
 // Guarantees atomic idempotency (status='pending' guard), audit trails, and rollback compensation.
 
 import { resolveAuthContext, createServiceClient } from '../_shared/auth.ts';
+import { executeWriteAction } from '../_shared/tools.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -70,16 +71,22 @@ Deno.serve(async (req: Request) => {
 
   // ROLLBACK / COMPENSATION
   if (decision === 'rollback') {
-    if (appr.status !== 'executed' || !appr.rollback_payload?.inserted_id || appr.target_table === 'none') {
+    // v182 CORE: rollback now supports multi-row writes (mark_attendance
+    // stores inserted_ids) and the new write tables (students, fee records,
+    // exams, attendance). Single-row rows keep the old inserted_id shape.
+    const delIds: string[] = Array.isArray(appr.rollback_payload?.inserted_ids) && appr.rollback_payload.inserted_ids.length
+      ? appr.rollback_payload.inserted_ids
+      : (appr.rollback_payload?.inserted_id ? [appr.rollback_payload.inserted_id] : []);
+    if (appr.status !== 'executed' || !delIds.length || appr.target_table === 'none') {
       return jsonRes({ error: 'not_rollbackable' }, 409);
     }
     const delTable = appr.target_table;
-    if (!['ss_notices', 'ss_homework', 'ss_ai_tasks'].includes(delTable)) {
+    if (!['ss_notices', 'ss_homework', 'ss_ai_tasks', 'ss_students', 'ss_fee_records', 'ss_exams', 'ss_attendance'].includes(delTable)) {
       return jsonRes({ error: 'unsupported_rollback_table' }, 400);
     }
     const { error: delErr } = await admin.from(delTable)
       .delete()
-      .eq('id', appr.rollback_payload.inserted_id)
+      .in('id', delIds)
       .eq('school_id', auth.schoolId);
     if (delErr) return jsonRes({ error: 'rollback_failed' }, 500);
 
@@ -89,7 +96,7 @@ Deno.serve(async (req: Request) => {
     await admin.from('ss_ai_audit_logs').insert({
       school_id: auth.schoolId, actor_role: auth.role, actor_id: auth.actorId,
       agent_name: appr.agent_name, event_type: 'action_rolled_back',
-      details_json: { approvalId, table: delTable, deletedId: appr.rollback_payload.inserted_id },
+      details_json: { approvalId, table: delTable, deletedId: delIds[0], deletedCount: delIds.length },
     });
     return jsonRes({ ok: true, status: 'rolled_back', approvalId });
   }
@@ -110,47 +117,58 @@ Deno.serve(async (req: Request) => {
   let insertedId: string | null = null;
   let execErr: string | null = null;
 
+  // v182 Phase 0 defect #8: a fee-reminder approval used to fall through with
+  // no branch and report "executed" while doing nothing. A fee reminder is a
+  // DRAFT ONLY — approving it marks the draft approved; nothing is ever sent
+  // from here (no WhatsApp integration in this build; see CORE.md hook).
+  if (appr.action_type === 'draft_fee_reminder') {
+    await admin.from('ss_ai_action_approvals').update({
+      status: 'executed',
+      executed_at: nowIso,
+      execution_result: { draft_only: true, note: 'Draft approved — no message sent. Send manually via wa.me link.' },
+      rollback_payload: null,
+    }).eq('id', approvalId).eq('school_id', auth.schoolId);
+    await Promise.all([
+      admin.from('ss_ai_audit_logs').insert({
+        school_id: auth.schoolId, actor_role: auth.role, actor_id: auth.actorId,
+        agent_name: appr.agent_name, event_type: 'action_executed',
+        details_json: { approvalId, action_type: appr.action_type, draftOnly: true },
+      }),
+      admin.from('ss_audit_log').insert({
+        school_id: auth.schoolId,
+        local_id: 'ai-aud-' + approvalId.slice(0, 8),
+        ts: nowIso,
+        actor: `${auth.actorName} (${auth.role})`,
+        action: `AI action approved: ${appr.action_type} (draft only)`,
+        details: appr.preview_summary,
+      }),
+    ]);
+    return jsonRes({ ok: true, status: 'executed', approvalId, insertedId: null, draftOnly: true, verified: true });
+  }
+
+  // CORE (v182): all approved writes execute through the single shared
+  // executor in _shared/tools.ts (executeWriteAction) — the same code the
+  // automation runner uses for Always Allow. Every branch ends with a
+  // verification re-read; a write that cannot be verified fails instead of
+  // claiming "executed". The draft_fee_reminder early-return above stays:
+  // a fee reminder is draft-only and never sends anything.
+  let insertedIds: string[] | null = null;
+  let verifiedWrite = false;
   try {
-    if (appr.action_type === 'create_notice') {
-      const { data: ins, error } = await admin.from('ss_notices').insert({
-        school_id: auth.schoolId,
-        local_id: 'ai-nt-' + approvalId.slice(0, 8),
-        title: String(p.title || 'School Notice').slice(0, 160),
-        notice_date: String(p.date || nowIso.slice(0, 10)).slice(0, 10),
-        body: String(p.body || '').slice(0, 3000),
-      }).select('id').single();
-      if (error) execErr = error.message;
-      else insertedId = ins?.id || null;
-    } else if (appr.action_type === 'assign_homework') {
-      const cls = String(p.cls || '').slice(0, 40);
-      if (auth.allowedClasses && !auth.allowedClasses.includes(cls)) {
-        execErr = 'class_not_assigned_to_teacher';
-      } else {
-        const { data: ins, error } = await admin.from('ss_homework').insert({
-          school_id: auth.schoolId,
-          local_id: 'ai-hw-' + approvalId.slice(0, 8),
-          cls,
-          subject: String(p.subject || 'General').slice(0, 80),
-          title: String(p.title || 'Homework').slice(0, 240),
-          due: String(p.due || nowIso.slice(0, 10)).slice(0, 10),
-          done_by: [],
-        }).select('id').single();
-        if (error) execErr = error.message;
-        else insertedId = ins?.id || null;
-      }
-    } else if (appr.action_type === 'create_task') {
-      const { data: ins, error } = await admin.from('ss_ai_tasks').insert({
-        school_id: auth.schoolId,
-        title: String(p.title || appr.preview_summary).slice(0, 180),
-        description: String(p.description || '').slice(0, 1500),
-        assigned_to_role: String(p.assigned_to_role || 'school'),
-        priority: ['low', 'medium', 'high'].includes(String(p.priority)) ? String(p.priority) : 'medium',
-        due_date: p.due_date ? String(p.due_date).slice(0, 10) : null,
-        created_by_agent: appr.agent_name,
-        source_conversation_id: appr.conversation_id || null,
-      }).select('id').single();
-      if (error) execErr = error.message;
-      else insertedId = ins?.id || null;
+    // Preserve the task executor's audit fields when the payload lacks them.
+    if (appr.action_type === 'create_task') {
+      if (!p.created_by_agent) p.created_by_agent = appr.agent_name;
+      if (!p.source_conversation_id) p.source_conversation_id = appr.conversation_id || null;
+      if (!p.title) p.title = appr.preview_summary;
+    }
+    const exec = await executeWriteAction(admin, auth, appr.action_type, p, approvalId);
+    if (!exec.ok) {
+      execErr = exec.error || 'execution_failed';
+    } else {
+      insertedId = exec.insertedId || null;
+      insertedIds = exec.insertedIds || null;
+      verifiedWrite = exec.verified === true || exec.draftOnly === true;
+      if (!verifiedWrite && !exec.draftOnly) execErr = 'verification_failed';
     }
   } catch (e) {
     execErr = e instanceof Error ? e.message : 'execution_exception';
@@ -160,8 +178,8 @@ Deno.serve(async (req: Request) => {
   await admin.from('ss_ai_action_approvals').update({
     status: finalStatus,
     executed_at: nowIso,
-    execution_result: execErr ? { error: execErr } : { inserted_id: insertedId },
-    rollback_payload: insertedId ? { inserted_id: insertedId, table: appr.target_table } : null,
+    execution_result: execErr ? { error: execErr } : { inserted_id: insertedId, verified: verifiedWrite },
+    rollback_payload: insertedId ? { inserted_id: insertedId, inserted_ids: insertedIds, table: appr.target_table } : null,
   }).eq('id', approvalId).eq('school_id', auth.schoolId);
 
   await Promise.all([
@@ -181,5 +199,5 @@ Deno.serve(async (req: Request) => {
   ]);
 
   if (execErr) return jsonRes({ error: execErr, status: 'failed' }, 400);
-  return jsonRes({ ok: true, status: 'executed', approvalId, insertedId });
+  return jsonRes({ ok: true, status: 'executed', approvalId, insertedId, verified: verifiedWrite });
 });
