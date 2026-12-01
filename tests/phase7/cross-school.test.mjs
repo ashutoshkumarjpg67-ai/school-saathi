@@ -57,7 +57,7 @@ const RPC_ONLY_TABLES = [
   'ss_teacher_sessions',
 ];
 
-// Server-only AI tables (SQL 64-66): RLS enabled with NO policy and NO
+// Server-only AI tables (SQL 64-66, 70): RLS enabled with NO policy and NO
 // grant to anon/authenticated by design — only the service_role key
 // (Edge Functions) touches them. Like the RPC-only tables, direct
 // access is denied by default when RLS is enabled with zero policies.
@@ -66,6 +66,7 @@ const SERVER_ONLY_TABLES = [
   'ss_ai_automation_settings', // SQL 65 - per-task permissions
   'ss_ai_automation_global', // SQL 65 - global kill switch
   'ss_ai_automation_runs', // SQL 66 - automation audit log
+  'ss_ai_automation_budgets', // SQL 70 - automation budgets (Phase 0)
 ];
 const NO_POLICY_TABLES = [...RPC_ONLY_TABLES, ...SERVER_ONLY_TABLES];
 
@@ -79,9 +80,9 @@ function policyTables() {
 }
 
 describe('RLS shape (static, from repo SQL files)', () => {
-  it('RLS is enabled on every table (42 tables, files 01-67)', () => {
+  it('RLS is enabled on every table (43 tables, files 01-70)', () => {
     const tables = allTables();
-    assert.equal(tables.length, 42, `expected 42 ss_ tables, got ${tables.length}: ${tables.join(', ')}`); // v141: + ss_parent_sessions (SQL 52); tt: + ss_timetable (SQL 55); v161: + ss_push_tokens (SQL 60); Phase 2 AI: + 6 ss_ai_* tables (SQL 62); Phase 8 RAG: + 2 ss_school_document* tables (SQL 63); Enterprise AI OS: + ss_ai_memory (SQL 64); + ss_ai_automation_settings + ss_ai_automation_global (SQL 65); + ss_ai_automation_runs (SQL 66)
+    assert.equal(tables.length, 43, `expected 43 ss_ tables, got ${tables.length}: ${tables.join(', ')}`); // v141: + ss_parent_sessions (SQL 52); tt: + ss_timetable (SQL 55); v161: + ss_push_tokens (SQL 60); Phase 2 AI: + 6 ss_ai_* tables (SQL 62); Phase 8 RAG: + 2 ss_school_document* tables (SQL 63); Enterprise AI OS: + ss_ai_memory (SQL 64); + ss_ai_automation_settings + ss_ai_automation_global (SQL 65); + ss_ai_automation_runs (SQL 66); Phase 0: + ss_ai_automation_budgets (SQL 70)
     const enabled = [...new Set([...sqlCode.matchAll(/alter table public\.(ss_[a-z_0-9]+)\s+enable row level security/gi)].map((m) => m[1]))].sort();
     for (const t of tables) assert.ok(enabled.includes(t), `${t}: RLS not enabled`);
   });
@@ -106,7 +107,7 @@ describe('RLS shape (static, from repo SQL files)', () => {
     }
   });
 
-  it('the no-policy set is exactly the 7 login-attempt/session tables + 4 server-only AI tables', () => {
+  it('the no-policy set is exactly the 7 login-attempt/session tables + 5 server-only AI tables', () => {
     const tables = allTables();
     const withPolicy = policyTables();
     assert.deepEqual(tables.filter((t) => !withPolicy.includes(t)).sort(), [...NO_POLICY_TABLES].sort());

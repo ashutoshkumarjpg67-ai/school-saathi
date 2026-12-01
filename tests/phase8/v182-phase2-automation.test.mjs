@@ -9,7 +9,12 @@ const ROOT = path.resolve(import.meta.dirname, '..', '..');
 // Drafts/approvals in-app only. NO WhatsApp sending anywhere.
 
 // --- Fake Supabase admin (table -> rows map, records inserts) ---------------
-function makeFakeAdmin(rows, calls) {
+// Phase 0 update: the engine now uses the CLAIM pattern — the first
+// ss_ai_automation_runs insert is a 'running' claim row, and success/draft
+// finalizes it with an UPDATE (not a second insert). Updates/deletes are
+// therefore recorded too. opts.insertError(table, payload) can force an
+// insert failure (e.g. the 23505 duplicate-key claim conflict).
+function makeFakeAdmin(rows, calls, opts = {}) {
   return {
     from(table) {
       const q = {
@@ -26,11 +31,12 @@ function makeFakeAdmin(rows, calls) {
         gte() { return q; },
         insert(payload) {
           calls.push({ op: 'insert', table, payload });
+          const err = typeof opts.insertError === 'function' ? opts.insertError(table, payload) : null;
           return {
             select() {
               return {
-                single: async () => ({ data: { id: 'new-id-1' }, error: null }),
-                maybeSingle: async () => ({
+                single: async () => (err ? { data: null, error: err } : { data: { id: 'new-id-1' }, error: null }),
+                maybeSingle: async () => (err ? { data: null, error: err } : {
                   data: { id: 'new-id-1', action_type: payload.action_type || null, preview_summary: payload.preview_summary || null, status: payload.status || null },
                   error: null,
                 }),
@@ -42,8 +48,16 @@ function makeFakeAdmin(rows, calls) {
           calls.push({ op: 'upsert', table, payload });
           return { select() { return { then(r) { r({ data: [], error: null }); } }; } };
         },
-        update() { return { eq: () => q }; },
-        delete() { return { eq: () => q, in: () => q }; },
+        update(payload) {
+          calls.push({ op: 'update', table, payload });
+          return { eq: (col, val) => { calls.push({ op: 'update-eq', table, col, val }); return q; } };
+        },
+        delete() {
+          return {
+            eq: (col, val) => { calls.push({ op: 'delete', table, col, val }); return q; },
+            in: () => q,
+          };
+        },
         maybeSingle: async () => ({ data: q._rows[0] || null, error: null }),
         single: async () => ({ data: q._rows[0] || null, error: null }),
         then(resolve) { resolve({ data: q._rows, error: null }); },
@@ -103,7 +117,13 @@ test('v182 Phase 2 REGRESSION (live smoke test 1 Dec): runAutomationTask with NO
     assert.ok(fetchCalls >= 2, 'tool round + final text call both hit the model, got ' + fetchCalls);
     const runLog = calls.find((c) => c.op === 'insert' && c.table === 'ss_ai_automation_runs');
     assert.ok(runLog, 'run must be logged (the old bug logged nothing)');
-    assert.equal(runLog.payload.status, 'ok');
+    // Phase 0 claim pattern: the insert is the 'running' claim holding the
+    // day's idempotency key; success finalizes it with an UPDATE to 'ok'.
+    assert.equal(runLog.payload.status, 'running');
+    assert.equal(runLog.payload.idempotency_key, 'school-1:principal_briefing:2026-12-01');
+    const finalize = calls.find((c) => c.op === 'update' && c.table === 'ss_ai_automation_runs');
+    assert.ok(finalize, 'claim must be finalized with an update');
+    assert.equal(finalize.payload.status, 'ok');
   } finally {
     if (prevDeno === undefined) delete globalThis.Deno; else globalThis.Deno = prevDeno;
     globalThis.fetch = prevFetch;
@@ -148,8 +168,14 @@ test('v182 Phase 2: principal briefing (Ask) stores the report as an AI Task and
   assert.match(taskInsert.payload.title, /Principal daily briefing — 2026-12-01/);
   const runLog = calls.find((c) => c.op === 'insert' && c.table === 'ss_ai_automation_runs');
   assert.ok(runLog);
-  assert.equal(runLog.payload.status, 'draft_created');
+  // Phase 0 claim pattern: the insert is the 'running' claim; the final
+  // status lands on it via UPDATE, and the stored task links back via run_id.
+  assert.equal(runLog.payload.status, 'running');
   assert.equal(runLog.payload.idempotency_key, 'school-1:principal_briefing:2026-12-01');
+  const finalize = calls.find((c) => c.op === 'update' && c.table === 'ss_ai_automation_runs');
+  assert.ok(finalize, 'claim must be finalized with an update');
+  assert.equal(finalize.payload.status, 'draft_created');
+  assert.equal(taskInsert.payload.run_id, 'new-id-1', 'task must link back to the claim row');
   assert.ok(res.tokensIn > 0 && res.tokensOut > 0);
 });
 
@@ -174,14 +200,30 @@ test('v182 Phase 2: not_allow skips, kill switch skips, already-ran skips (idemp
   assert.equal(r2.reason, 'automation_paused');
   assert.ok(!calls2.some((c) => c.table === 'ss_ai_tasks'));
 
-  // already ran today
+  // already ran today — Phase 0 claim pattern: the claim INSERT itself
+  // hits the unique idempotency key (23505) because another run already
+  // claimed this (school, task, date). No pre-check row is read anymore.
   const calls3 = [];
-  const admin3 = makeFakeAdmin({ ss_ai_automation_runs: [{ id: 'run-1', status: 'draft_created' }] }, calls3);
+  const admin3 = makeFakeAdmin(
+    { ss_ai_automation_runs: [{ id: 'run-1', task_key: 'principal_briefing', status: 'draft_created' }] },
+    calls3,
+    {
+      insertError: (table, payload) =>
+        (table === 'ss_ai_automation_runs' && payload.status === 'running'
+          ? { code: '23505', message: 'duplicate key value violates unique constraint "ss_ai_automation_runs_idempotency_key_key"' }
+          : null),
+    },
+  );
   const r3 = await auto.runAutomationTask(admin3, automationAuth, 'principal_briefing', { model, dateIso: '2026-12-01' });
   assert.equal(r3.status, 'skipped');
   assert.equal(r3.reason, 'already_ran');
   assert.ok(!calls3.some((c) => c.table === 'ss_ai_tasks' || c.table === 'ss_ai_action_approvals'), 'retry must not act twice');
-  assert.ok(!calls3.some((c) => c.table === 'ss_ai_automation_runs'), 'retry must not log a second run');
+  // Phase 0 (0.3c): the already_ran skip IS logged — as a KEYLESS row, so
+  // the retry stays visible in the audit log without consuming the key.
+  const skipLog = calls3.find((c) => c.op === 'insert' && c.table === 'ss_ai_automation_runs' && c.payload.status === 'skipped');
+  assert.ok(skipLog, 'already_ran skip must be logged');
+  assert.equal(skipLog.payload.idempotency_key, null);
+  assert.equal(skipLog.payload.details_json.reason, 'already_ran');
 });
 
 test('v182 Phase 2: OUTCOME none logs ok with no task; fee-reminder draft stages an approval (Ask)', async () => {
