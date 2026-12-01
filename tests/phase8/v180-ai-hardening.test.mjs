@@ -47,7 +47,11 @@ test('v180: AI Command Center Quick Prompts avoid apostrophe onclick syntax erro
     });
   })()`);
   return res.then((out) => {
-    assert.match(out.ov, /aiQuickPromptIdx\(0\)/);
+    // v182: quick-prompt chips use data-ai-qp + container event delegation —
+    // no inline onclick carrying prompt text at all (apostrophe crash class gone).
+    assert.match(out.ov, /data-ai-qp="0"/);
+    assert.match(out.ov, /onclick="aiQuickChipsClick\(event\)"/);
+    assert.doesNotMatch(out.ov, /aiQuickPrompt\('/);
     assert.doesNotMatch(out.ov, /onclick="aiQuickPrompt\('Give today&#39;s/);
     assert.match(out.ch, /aiDecideApproval\('ap-99','approve'\)/);
     assert.equal(out.teacherHasBearer, false, 'teacher role must never fall through to school admin Bearer token');
