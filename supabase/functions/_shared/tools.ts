@@ -4,6 +4,7 @@
 
 import type { AuthContext } from './auth.ts';
 import type { AgentId } from './orchestrator.ts';
+import { istToday } from './orchestrator.ts';
 
 export interface TimetableRow {
   cls: string;
@@ -264,4 +265,707 @@ export async function fetchAuthorizedContext(admin: any, auth: AuthContext, agen
     holidays: holR.data || [],
     open_tasks: tkR.data || [],
   });
+}
+
+// ---------------------------------------------------------------------------
+// CORE — Tools registry (CORE.md layer 2). The model acts ONLY through these
+// tools; it never writes SQL, never calls Supabase directly, and never
+// performs a write outside a tool call. Every tool declares a JSON schema,
+// the roles allowed to use it, and its kind. READ tools auto-run (scoped);
+// WRITE tools stage an approval in chat (Ask) — direct execution happens
+// only via the automation runner with an Always Allow permission (Phase 2)
+// or after a human approves (ai-approve-action). NO delete tools exist.
+// ---------------------------------------------------------------------------
+
+export type ToolKind = 'read' | 'write';
+
+export interface ToolParameterSchema {
+  type: 'string' | 'number' | 'integer' | 'array' | 'object' | 'boolean';
+  description?: string;
+  enum?: string[];
+  maxLength?: number;
+  items?: Record<string, unknown>;
+  properties?: Record<string, ToolParameterSchema>;
+  required?: string[];
+}
+
+export interface ToolDef {
+  name: string;
+  description: string;
+  kind: ToolKind;
+  roles: string[];
+  parameters: { type: 'object'; properties: Record<string, ToolParameterSchema>; required?: string[] };
+  actionType?: ProposedAction['action_type'] | 'mark_attendance' | 'add_student' | 'record_fee_payment' | 'create_exam';
+  targetTable?: string;
+}
+
+const S = (description: string, extra?: Partial<ToolParameterSchema>): ToolParameterSchema => ({ type: 'string', description, ...extra });
+const N = (description: string): ToolParameterSchema => ({ type: 'number', description });
+
+export const TOOL_REGISTRY: ToolDef[] = [
+  {
+    name: 'getDashboardSummary', kind: 'read', roles: ['school', 'principal', 'accountant', 'staff', 'teacher'],
+    description: 'School-wide snapshot from the real database: enrolled students, today attendance, fees collected and pending, pending admissions, pending AI approvals. Use for briefings and "today\'s summary" questions. Never invent numbers.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'listStudents', kind: 'read', roles: ['school', 'principal', 'teacher', 'accountant', 'staff'],
+    description: 'List students (name, class, roll, status, guardian name). No Aadhaar, phone, email, address or date of birth is ever returned.',
+    parameters: { type: 'object', properties: { cls: S('Class section, e.g. 8th-A'), limit: { type: 'integer', description: 'Max rows (default 20, max 50)' } } },
+  },
+  {
+    name: 'searchStudent', kind: 'read', roles: ['school', 'principal', 'teacher', 'parent'],
+    description: 'Search students by name (partial match). Parents can only find their own linked child.',
+    parameters: { type: 'object', properties: { query: S('Name or part of a name', { maxLength: 80 }) }, required: ['query'] },
+  },
+  {
+    name: 'getStudentProfile', kind: 'read', roles: ['school', 'principal', 'teacher', 'parent'],
+    description: 'One student: class, roll, status, guardian, admission number, session, fee pending total, attendance present/marked days. Parents see only their own child.',
+    parameters: { type: 'object', properties: { studentId: S('Student uuid', { maxLength: 40 }) }, required: ['studentId'] },
+  },
+  {
+    name: 'getFeeDues', kind: 'read', roles: ['school', 'principal', 'accountant', 'teacher', 'parent'],
+    description: 'Pending (not Collected) fee records: student, class, month, fee type, amount. Filter by class or one student.',
+    parameters: { type: 'object', properties: { cls: S('Class section, e.g. 8th-A'), studentId: S('Student uuid', { maxLength: 40 }) } },
+  },
+  {
+    name: 'getFeeSummary', kind: 'read', roles: ['school', 'principal', 'accountant'],
+    description: 'Fee totals: total collected, total pending, breakdown by class, fee-structure entries. Amounts come from the database only.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'getAttendance', kind: 'read', roles: ['school', 'principal', 'teacher', 'parent'],
+    description: 'Attendance for one date (and optionally one class): marked count, present/absent/late counts, student names. Parents see only their own child.',
+    parameters: { type: 'object', properties: { date: S('Date YYYY-MM-DD (IST)', { maxLength: 10 }), cls: S('Class section, e.g. 8th-A') }, required: ['date'] },
+  },
+  {
+    name: 'getNotices', kind: 'read', roles: ['school', 'principal', 'accountant', 'staff', 'teacher', 'parent'],
+    description: 'Recent school notices (title, date), newest first.',
+    parameters: { type: 'object', properties: { limit: { type: 'integer', description: 'Max rows (default 8, max 20)' } } },
+  },
+  {
+    name: 'getTimetable', kind: 'read', roles: ['school', 'principal', 'accountant', 'staff', 'teacher', 'parent'],
+    description: 'Weekly timetable slots (class, day, period, subject, teacher) plus automatic teacher double-booking conflicts.',
+    parameters: { type: 'object', properties: { cls: S('Class section, e.g. 8th-A') } },
+  },
+  {
+    name: 'listExams', kind: 'read', roles: ['school', 'principal', 'teacher', 'parent'],
+    description: 'Exams (name, class, subject, date, total marks), newest first.',
+    parameters: { type: 'object', properties: { cls: S('Class section, e.g. 8th-A') } },
+  },
+  {
+    name: 'listHomework', kind: 'read', roles: ['school', 'principal', 'accountant', 'staff', 'teacher', 'parent'],
+    description: 'Homework (class, subject, title, due date), newest first.',
+    parameters: { type: 'object', properties: { cls: S('Class section, e.g. 8th-A') } },
+  },
+  {
+    name: 'markAttendance', kind: 'write', roles: ['school', 'principal', 'teacher'],
+    description: 'Mark attendance for one class on one date. Always stages an approval first; nothing is written until a human approves.',
+    parameters: {
+      type: 'object',
+      properties: {
+        cls: S('Class section, e.g. 8th-A', { maxLength: 40 }),
+        date: S('Date YYYY-MM-DD (IST)', { maxLength: 10 }),
+        records: { type: 'array', description: 'One entry per student', items: { type: 'object', properties: { studentId: { type: 'string' }, status: { type: 'string', enum: ['Present', 'Absent', 'Late'] } }, required: ['studentId', 'status'] } },
+      },
+      required: ['cls', 'date', 'records'],
+    },
+    actionType: 'mark_attendance', targetTable: 'ss_attendance',
+  },
+  {
+    name: 'addStudent', kind: 'write', roles: ['school', 'principal'],
+    description: 'Add a new student (admitted as Active). Always stages an approval first.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: S('Student full name', { maxLength: 120 }),
+        cls: S('Class section, e.g. 6th-A', { maxLength: 40 }),
+        guardian: S('Guardian name', { maxLength: 120 }),
+        phone: S('Parent mobile (digits only)', { maxLength: 15 }),
+      },
+      required: ['name', 'cls', 'guardian'],
+    },
+    actionType: 'add_student', targetTable: 'ss_students',
+  },
+  {
+    name: 'recordFeePayment', kind: 'write', roles: ['school', 'principal', 'accountant'],
+    description: 'Record a fee payment as Collected for one student. Always stages an approval first.',
+    parameters: {
+      type: 'object',
+      properties: {
+        studentId: S('Student uuid', { maxLength: 40 }),
+        amount: N('Amount in INR (must be > 0)'),
+        month: S('Fee month, e.g. Dec', { maxLength: 10 }),
+        feeType: S('Fee type, e.g. Tuition', { maxLength: 40 }),
+      },
+      required: ['studentId', 'amount', 'month'],
+    },
+    actionType: 'record_fee_payment', targetTable: 'ss_fee_records',
+  },
+  {
+    name: 'createNotice', kind: 'write', roles: ['school', 'principal'],
+    description: 'Create a school notice (title, body, date). Always stages an approval first.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: S('Notice title', { maxLength: 160 }),
+        body: S('Notice body (Hindi and/or English)', { maxLength: 3000 }),
+        date: S('Notice date YYYY-MM-DD (IST)', { maxLength: 10 }),
+      },
+      required: ['title', 'body'],
+    },
+    actionType: 'create_notice', targetTable: 'ss_notices',
+  },
+  {
+    name: 'createHomework', kind: 'write', roles: ['school', 'principal', 'teacher'],
+    description: 'Assign homework to a class. Always stages an approval first.',
+    parameters: {
+      type: 'object',
+      properties: {
+        cls: S('Class section, e.g. 8th-A', { maxLength: 40 }),
+        subject: S('Subject', { maxLength: 80 }),
+        title: S('Homework title / task', { maxLength: 240 }),
+        due: S('Due date YYYY-MM-DD (IST)', { maxLength: 10 }),
+      },
+      required: ['cls', 'subject', 'title'],
+    },
+    actionType: 'assign_homework', targetTable: 'ss_homework',
+  },
+  {
+    name: 'createExam', kind: 'write', roles: ['school', 'principal', 'teacher'],
+    description: 'Create an exam for a class. Always stages an approval first.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: S('Exam name, e.g. Unit Test 2', { maxLength: 120 }),
+        cls: S('Class section, e.g. 8th-A', { maxLength: 40 }),
+        subject: S('Subject', { maxLength: 80 }),
+        examDate: S('Exam date YYYY-MM-DD (IST)', { maxLength: 10 }),
+        total: N('Total marks (default 100)'),
+      },
+      required: ['name', 'cls', 'subject'],
+    },
+    actionType: 'create_exam', targetTable: 'ss_exams',
+  },
+  {
+    name: 'draftFeeReminder', kind: 'write', roles: ['school', 'principal', 'accountant'],
+    description: 'Draft a fee-reminder message (text only). Drafts are never sent by the AI — the admin sends them manually. Always stages an approval first.',
+    parameters: {
+      type: 'object',
+      properties: {
+        studentId: S('Student uuid (optional — one student)', { maxLength: 40 }),
+        cls: S('Class section (optional — whole class)', { maxLength: 40 }),
+        body: S('Reminder message text', { maxLength: 3000 }),
+      },
+      required: ['body'],
+    },
+    actionType: 'draft_fee_reminder', targetTable: 'none',
+  },
+];
+
+export function toolsForRole(role: string): ToolDef[] {
+  return TOOL_REGISTRY.filter((t) => t.roles.includes(role));
+}
+
+export function toolsToFunctionDeclarations(tools: ToolDef[]): Array<Record<string, unknown>> {
+  return tools.map((t) => ({
+    name: t.name,
+    description: t.description,
+    parameters: t.parameters,
+  }));
+}
+
+export function validateToolCall(def: ToolDef, args: Record<string, unknown>): { ok: boolean; error?: string } {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return { ok: false, error: 'args_not_object' };
+  for (const req of def.parameters.required || []) {
+    if (args[req] === undefined || args[req] === null || args[req] === '') return { ok: false, error: `missing_required:${req}` };
+  }
+  for (const [key, schema] of Object.entries(def.parameters.properties)) {
+    const v = args[key];
+    if (v === undefined || v === null) continue;
+    if (schema.type === 'string') {
+      if (typeof v !== 'string') return { ok: false, error: `type_mismatch:${key}` };
+      if (v.length > (schema.maxLength || 3000)) return { ok: false, error: `too_long:${key}` };
+      if (schema.enum && !schema.enum.includes(v)) return { ok: false, error: `invalid_enum:${key}` };
+    } else if (schema.type === 'number' || schema.type === 'integer') {
+      if (typeof v !== 'number' || !Number.isFinite(v)) return { ok: false, error: `type_mismatch:${key}` };
+      if (schema.type === 'integer' && !Number.isInteger(v)) return { ok: false, error: `type_mismatch:${key}` };
+    } else if (schema.type === 'array') {
+      if (!Array.isArray(v)) return { ok: false, error: `type_mismatch:${key}` };
+      if (v.length === 0) return { ok: false, error: `empty_array:${key}` };
+      if (v.length > 100) return { ok: false, error: `too_many:${key}` };
+    } else if (schema.type === 'object') {
+      if (typeof v !== 'object' || Array.isArray(v)) return { ok: false, error: `type_mismatch:${key}` };
+    }
+  }
+  // markAttendance records: each entry must have a valid studentId + status.
+  if (def.name === 'markAttendance' && Array.isArray(args.records)) {
+    for (const r of args.records as Array<Record<string, unknown>>) {
+      if (!r || typeof r.studentId !== 'string' || !r.studentId.trim()) return { ok: false, error: 'invalid_record:studentId' };
+      if (!['Present', 'Absent', 'Late'].includes(String(r.status))) return { ok: false, error: 'invalid_record:status' };
+    }
+  }
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// CORE — Tool executor (CORE.md layers 2 + 4). Role + tenant + scope checks
+// run BEFORE any query. Reads select only needed columns, paginated.
+// Writes in chat ALWAYS stage an approval; direct execution happens only
+// when opts.execute is true (automation, Always Allow) and is always
+// followed by a verification re-read (verifyWrite).
+// ---------------------------------------------------------------------------
+
+async function parentChildRow(admin: any, auth: AuthContext): Promise<{ id: string; name: string; cls: string; roll: number; status: string; guardian: string } | null> {
+  if (!auth.allowedStudentId) return null;
+  const { data } = await admin.from('ss_students')
+    .select('id, name, cls, roll, status, guardian')
+    .eq('id', auth.allowedStudentId).eq('school_id', auth.schoolId).maybeSingle();
+  return (data as { id: string; name: string; cls: string; roll: number; status: string; guardian: string } | null) || null;
+}
+
+function classScopeOk(auth: AuthContext, cls?: string): boolean {
+  if (!cls) return true;
+  return !auth.allowedClasses || auth.allowedClasses.includes(cls);
+}
+
+const STUDENT_PUBLIC_COLS = 'id, name, cls, roll, status, guardian';
+
+const READ_EXECUTORS: Record<string, (admin: any, auth: AuthContext, args: Record<string, unknown>) => Promise<unknown>> = {
+  async getDashboardSummary(admin, auth) {
+    const sid = auth.schoolId;
+    const today = istToday().iso;
+    const scoped = (q: any) => (auth.allowedClasses ? q.in('cls', auth.allowedClasses) : q);
+    const [stuR, attR, feeR, admR, apprR] = await Promise.all([
+      scoped(admin.from('ss_students').select('id, cls, status')).eq('school_id', sid),
+      scoped(admin.from('ss_attendance').select('status, cls')).eq('school_id', sid).eq('att_date', today),
+      scoped(admin.from('ss_fee_records').select('amount, status')).eq('school_id', sid),
+      admin.from('ss_admission_requests').select('id').eq('school_id', sid).eq('status', 'Pending'),
+      admin.from('ss_ai_action_approvals').select('id').eq('school_id', sid).eq('status', 'pending'),
+    ]);
+    const stus = (stuR.data || []).filter((s: { status: string }) => s.status !== 'Cancelled');
+    const att = attR.data || [];
+    const fees = feeR.data || [];
+    return {
+      date_ist: today,
+      enrolled_students: stus.length,
+      today_attendance_marked: att.length,
+      today_present: att.filter((a: { status: string }) => a.status === 'Present').length,
+      fees_collected_inr: fees.filter((f: { status: string }) => f.status === 'Collected').reduce((s: number, f: { amount: number }) => s + Number(f.amount || 0), 0),
+      fees_pending_inr: fees.filter((f: { status: string }) => f.status !== 'Collected').reduce((s: number, f: { amount: number }) => s + Number(f.amount || 0), 0),
+      pending_admissions: (admR.data || []).length,
+      pending_ai_approvals: (apprR.data || []).length,
+    };
+  },
+
+  async listStudents(admin, auth, args) {
+    const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 50);
+    if (auth.role === 'parent') {
+      const child = await parentChildRow(admin, auth);
+      if (!child) return { students: [] };
+      if (args.cls && child.cls !== args.cls) return { students: [] };
+      return { students: [child] };
+    }
+    let q = admin.from('ss_students').select(STUDENT_PUBLIC_COLS).eq('school_id', auth.schoolId);
+    if (args.cls) q = q.eq('cls', String(args.cls));
+    else if (auth.allowedClasses) q = q.in('cls', auth.allowedClasses);
+    const { data } = await q.order('cls', { ascending: true }).order('roll', { ascending: true }).limit(limit);
+    return { students: data || [] };
+  },
+
+  async searchStudent(admin, auth, args) {
+    const query = String(args.query || '').trim();
+    if (auth.role === 'parent') {
+      const child = await parentChildRow(admin, auth);
+      if (!child || !child.name.toLowerCase().includes(query.toLowerCase())) return { students: [] };
+      return { students: [child] };
+    }
+    let q = admin.from('ss_students').select(STUDENT_PUBLIC_COLS).eq('school_id', auth.schoolId).ilike('name', `%${query.replace(/[%_]/g, ' ')}%`);
+    if (auth.allowedClasses) q = q.in('cls', auth.allowedClasses);
+    const { data } = await q.order('name', { ascending: true }).limit(10);
+    return { students: data || [] };
+  },
+
+  async getStudentProfile(admin, auth, args) {
+    const sid = String(args.studentId);
+    const { data: stu } = await admin.from('ss_students').select('id, name, cls, roll, status, guardian, admission_no, session').eq('id', sid).eq('school_id', auth.schoolId).maybeSingle();
+    if (!stu) return { error: 'student_not_found' };
+    if (auth.role === 'parent' && auth.allowedStudentId !== sid) return { error: 'student_not_allowed' };
+    if (!classScopeOk(auth, (stu as { cls: string }).cls)) return { error: 'class_not_allowed' };
+    const [feeR, attR] = await Promise.all([
+      admin.from('ss_fee_records').select('amount, status').eq('student_id', sid).eq('school_id', auth.schoolId),
+      admin.from('ss_attendance').select('status').eq('student_id', sid).eq('school_id', auth.schoolId).limit(120),
+    ]);
+    const fees = feeR.data || [];
+    const att = attR.data || [];
+    return {
+      student: stu,
+      fee_pending_inr: fees.filter((f: { status: string }) => f.status !== 'Collected').reduce((s: number, f: { amount: number }) => s + Number(f.amount || 0), 0),
+      attendance_days_marked: att.length,
+      attendance_present_days: att.filter((a: { status: string }) => a.status === 'Present').length,
+    };
+  },
+
+  async getFeeDues(admin, auth, args) {
+    const sid = auth.schoolId;
+    if (auth.role === 'parent') {
+      const child = await parentChildRow(admin, auth);
+      if (!child) return { dues: [] };
+      if (args.studentId && args.studentId !== child.id) return { error: 'student_not_allowed' };
+      const { data } = await admin.from('ss_fee_records').select('student_name, cls, month, fee_type, amount, status').eq('school_id', sid).eq('student_id', child.id).neq('status', 'Collected').limit(50);
+      return { dues: data || [] };
+    }
+    if (args.cls && !classScopeOk(auth, String(args.cls))) return { error: 'class_not_allowed' };
+    let q = admin.from('ss_fee_records').select('student_name, cls, month, fee_type, amount, status').eq('school_id', sid).neq('status', 'Collected');
+    if (args.studentId) q = q.eq('student_id', String(args.studentId));
+    else if (args.cls) q = q.eq('cls', String(args.cls));
+    else if (auth.allowedClasses) q = q.in('cls', auth.allowedClasses);
+    const { data } = await q.order('month', { ascending: true }).limit(50);
+    return { dues: data || [] };
+  },
+
+  async getFeeSummary(admin, auth) {
+    const [feeR, structR] = await Promise.all([
+      admin.from('ss_fee_records').select('cls, month, fee_type, amount, status').eq('school_id', auth.schoolId),
+      admin.from('ss_fee_structure').select('cls, fee_type, amount').eq('school_id', auth.schoolId).limit(60),
+    ]);
+    const byClass: Record<string, { collected: number; pending: number }> = {};
+    let totalCol = 0, totalPend = 0;
+    for (const f of (feeR.data || []) as { cls: string; amount: number; status: string }[]) {
+      const amt = Number(f.amount || 0);
+      const c = f.cls || 'Other';
+      if (!byClass[c]) byClass[c] = { collected: 0, pending: 0 };
+      if (f.status === 'Collected') { totalCol += amt; byClass[c].collected += amt; }
+      else { totalPend += amt; byClass[c].pending += amt; }
+    }
+    return { total_collected_inr: totalCol, total_pending_inr: totalPend, class_breakdown: byClass, fee_structure_entries: (structR.data || []).length };
+  },
+
+  async getAttendance(admin, auth, args) {
+    const date = String(args.date);
+    if (auth.role === 'parent') {
+      const child = await parentChildRow(admin, auth);
+      if (!child) return { date, marked: 0, present: 0, absent: 0, late: 0, students: [] };
+      const { data } = await admin.from('ss_attendance').select('status').eq('school_id', auth.schoolId).eq('att_date', date).eq('student_id', child.id).maybeSingle();
+      const st = (data as { status?: string } | null)?.status;
+      return { date, student: child.name, cls: child.cls, status: st || 'Not marked', marked: st ? 1 : 0, present: st === 'Present' ? 1 : 0, absent: st === 'Absent' ? 1 : 0, late: st === 'Late' ? 1 : 0 };
+    }
+    if (args.cls && !classScopeOk(auth, String(args.cls))) return { error: 'class_not_allowed' };
+    let q = admin.from('ss_attendance').select('student_id, status, cls').eq('school_id', auth.schoolId).eq('att_date', date);
+    if (args.cls) q = q.eq('cls', String(args.cls));
+    else if (auth.allowedClasses) q = q.in('cls', auth.allowedClasses);
+    const { data } = await q.limit(200);
+    const rows = (data || []) as Array<{ student_id: string; status: string; cls: string }>;
+    const ids = [...new Set(rows.map((r) => r.student_id))].slice(0, 60);
+    let names: Record<string, string> = {};
+    if (ids.length) {
+      const { data: stus } = await admin.from('ss_students').select('id, name').eq('school_id', auth.schoolId).in('id', ids);
+      for (const s of (stus || []) as Array<{ id: string; name: string }>) names[s.id] = s.name;
+    }
+    return {
+      date,
+      marked: rows.length,
+      present: rows.filter((r) => r.status === 'Present').length,
+      absent: rows.filter((r) => r.status === 'Absent').length,
+      late: rows.filter((r) => r.status === 'Late').length,
+      students: rows.slice(0, 50).map((r) => ({ name: names[r.student_id] || '', cls: r.cls, status: r.status })),
+    };
+  },
+
+  async getNotices(admin, auth, args) {
+    const limit = Math.min(Math.max(Number(args.limit) || 8, 1), 20);
+    const { data } = await admin.from('ss_notices').select('title, notice_date').eq('school_id', auth.schoolId).order('notice_date', { ascending: false }).limit(limit);
+    return { notices: data || [] };
+  },
+
+  async getTimetable(admin, auth, args) {
+    let clsFilter = args.cls ? String(args.cls) : '';
+    if (auth.role === 'parent') {
+      const child = await parentChildRow(admin, auth);
+      if (!child) return { slots: [], conflicts: [] };
+      clsFilter = child.cls;
+    }
+    if (clsFilter && !classScopeOk(auth, clsFilter)) return { error: 'class_not_allowed' };
+    let q = admin.from('ss_timetable').select('cls, day_of_week, period, subject, teacher').eq('school_id', auth.schoolId);
+    if (clsFilter) q = q.eq('cls', clsFilter);
+    else if (auth.allowedClasses) q = q.in('cls', auth.allowedClasses);
+    const { data } = await q.limit(300);
+    const rows = (data || []) as TimetableRow[];
+    return { total_periods: rows.length, conflicts: detectTimetableConflicts(rows), slots: rows.slice(0, 60) };
+  },
+
+  async listExams(admin, auth, args) {
+    let clsFilter = args.cls ? String(args.cls) : '';
+    if (auth.role === 'parent') {
+      const child = await parentChildRow(admin, auth);
+      if (!child) return { exams: [] };
+      clsFilter = child.cls;
+    }
+    if (clsFilter && !classScopeOk(auth, clsFilter)) return { error: 'class_not_allowed' };
+    let q = admin.from('ss_exams').select('id, name, cls, subject, exam_date, total').eq('school_id', auth.schoolId);
+    if (clsFilter) q = q.eq('cls', clsFilter);
+    else if (auth.allowedClasses) q = q.in('cls', auth.allowedClasses);
+    const { data } = await q.order('exam_date', { ascending: false }).limit(20);
+    return { exams: data || [] };
+  },
+
+  async listHomework(admin, auth, args) {
+    let clsFilter = args.cls ? String(args.cls) : '';
+    if (auth.role === 'parent') {
+      const child = await parentChildRow(admin, auth);
+      if (!child) return { homework: [] };
+      clsFilter = child.cls;
+    }
+    if (clsFilter && !classScopeOk(auth, clsFilter)) return { error: 'class_not_allowed' };
+    let q = admin.from('ss_homework').select('cls, subject, title, due').eq('school_id', auth.schoolId);
+    if (clsFilter) q = q.eq('cls', clsFilter);
+    else if (auth.allowedClasses) q = q.in('cls', auth.allowedClasses);
+    const { data } = await q.order('due', { ascending: false }).limit(15);
+    return { homework: data || [] };
+  },
+};
+
+// Verification layer (CORE.md layer 4): re-read the row from the DB and
+// compare the fields the write claimed. No write is reported as done until
+// this returns verified=true.
+export async function verifyWrite(
+  admin: any,
+  schoolId: string,
+  table: string,
+  id: string,
+  expected: Record<string, unknown>,
+): Promise<{ verified: boolean; row: Record<string, unknown> | null }> {
+  const { data } = await admin.from(table).select('*').eq('id', id).eq('school_id', schoolId).maybeSingle();
+  if (!data) return { verified: false, row: null };
+  const row = data as Record<string, unknown>;
+  for (const [k, v] of Object.entries(expected)) {
+    if (String(row[k] ?? '') !== String(v ?? '')) return { verified: false, row };
+  }
+  return { verified: true, row };
+}
+
+export interface WriteExecution {
+  ok: boolean;
+  error?: string;
+  draftOnly?: boolean;
+  insertedId?: string | null;
+  insertedIds?: string[] | null;
+  verified?: boolean;
+  row?: Record<string, unknown> | null;
+}
+
+// Single source of truth for executing an approved (or Always Allow) write.
+// Used by ai-approve-action AND by the automation runner. Every branch ends
+// with a verification re-read; a write that cannot be verified reports an
+// error instead of claiming success.
+export async function executeWriteAction(
+  admin: any,
+  auth: AuthContext,
+  actionType: string,
+  payload: Record<string, unknown>,
+  approvalId = '',
+): Promise<WriteExecution> {
+  const sid = auth.schoolId;
+  const nowIso = new Date().toISOString();
+  const istDate = istToday().iso;
+  const tag = approvalId ? approvalId.slice(0, 8) : Date.now().toString(36);
+
+  if (actionType === 'draft_fee_reminder') {
+    return { ok: true, draftOnly: true, insertedId: null, verified: true, row: null };
+  }
+
+  if (actionType === 'create_notice') {
+    const { data: ins, error } = await admin.from('ss_notices').insert({
+      school_id: sid,
+      local_id: 'ai-nt-' + tag,
+      title: String(payload.title || 'School Notice').slice(0, 160),
+      notice_date: String(payload.date || istDate).slice(0, 10),
+      body: String(payload.body || '').slice(0, 3000),
+    }).select('id').single();
+    if (error || !ins) return { ok: false, error: error?.message || 'insert_failed' };
+    const v = await verifyWrite(admin, sid, 'ss_notices', ins.id, { title: String(payload.title || 'School Notice').slice(0, 160) });
+    return { ok: v.verified, error: v.verified ? undefined : 'verification_failed', insertedId: ins.id, verified: v.verified, row: v.row };
+  }
+
+  if (actionType === 'assign_homework') {
+    const cls = String(payload.cls || '').slice(0, 40);
+    if (auth.allowedClasses && !auth.allowedClasses.includes(cls)) return { ok: false, error: 'class_not_assigned_to_teacher' };
+    const { data: ins, error } = await admin.from('ss_homework').insert({
+      school_id: sid,
+      local_id: 'ai-hw-' + tag,
+      cls,
+      subject: String(payload.subject || 'General').slice(0, 80),
+      title: String(payload.title || 'Homework').slice(0, 240),
+      due: String(payload.due || istDate).slice(0, 10),
+      done_by: [],
+    }).select('id').single();
+    if (error || !ins) return { ok: false, error: error?.message || 'insert_failed' };
+    const v = await verifyWrite(admin, sid, 'ss_homework', ins.id, { cls, title: String(payload.title || 'Homework').slice(0, 240) });
+    return { ok: v.verified, error: v.verified ? undefined : 'verification_failed', insertedId: ins.id, verified: v.verified, row: v.row };
+  }
+
+  if (actionType === 'create_task') {
+    const { data: ins, error } = await admin.from('ss_ai_tasks').insert({
+      school_id: sid,
+      title: String(payload.title || '').slice(0, 180),
+      description: String(payload.description || '').slice(0, 1500),
+      assigned_to_role: String(payload.assigned_to_role || 'school'),
+      priority: ['low', 'medium', 'high'].includes(String(payload.priority)) ? String(payload.priority) : 'medium',
+      due_date: payload.due_date ? String(payload.due_date).slice(0, 10) : null,
+      created_by_agent: String(payload.created_by_agent || 'operations'),
+      source_conversation_id: (payload.source_conversation_id as string) || null,
+    }).select('id').single();
+    if (error || !ins) return { ok: false, error: error?.message || 'insert_failed' };
+    const v = await verifyWrite(admin, sid, 'ss_ai_tasks', ins.id, { title: String(payload.title || '').slice(0, 180) });
+    return { ok: v.verified, error: v.verified ? undefined : 'verification_failed', insertedId: ins.id, verified: v.verified, row: v.row };
+  }
+
+  if (actionType === 'mark_attendance') {
+    const cls = String(payload.cls || '').slice(0, 40);
+    const date = String(payload.date || istDate).slice(0, 10);
+    const records = (payload.records as Array<{ studentId: string; status: string }>) || [];
+    if (!records.length) return { ok: false, error: 'no_records' };
+    if (auth.allowedClasses && !auth.allowedClasses.includes(cls)) return { ok: false, error: 'class_not_assigned_to_teacher' };
+    const rows = records.map((r) => ({
+      school_id: sid, att_date: date, cls,
+      student_id: r.studentId, status: r.status,
+      updated_at: nowIso,
+    }));
+    const { data: ups, error } = await admin.from('ss_attendance').upsert(rows, { onConflict: 'school_id,att_date,cls,student_id' }).select('id');
+    if (error || !ups) return { ok: false, error: error?.message || 'upsert_failed' };
+    const ids = (ups as Array<{ id: string }>).map((u) => u.id);
+    const verified = ids.length === records.length;
+    return { ok: verified, error: verified ? undefined : 'verification_failed', insertedId: ids[0] || null, insertedIds: ids, verified, row: null };
+  }
+
+  if (actionType === 'add_student') {
+    const { data: ins, error } = await admin.from('ss_students').insert({
+      school_id: sid,
+      local_id: 'ai-stu-' + tag,
+      name: String(payload.name || '').slice(0, 120),
+      cls: String(payload.cls || '').slice(0, 40),
+      guardian: String(payload.guardian || '').slice(0, 120),
+      phone: String(payload.phone || '').replace(/[^0-9]/g, '').slice(0, 15),
+      status: 'Active',
+    }).select('id').single();
+    if (error || !ins) return { ok: false, error: error?.message || 'insert_failed' };
+    const v = await verifyWrite(admin, sid, 'ss_students', ins.id, { name: String(payload.name || '').slice(0, 120), cls: String(payload.cls || '').slice(0, 40) });
+    return { ok: v.verified, error: v.verified ? undefined : 'verification_failed', insertedId: ins.id, verified: v.verified, row: v.row };
+  }
+
+  if (actionType === 'record_fee_payment') {
+    const studentId = String(payload.studentId || '');
+    const { data: stu } = await admin.from('ss_students').select('id, name, cls').eq('id', studentId).eq('school_id', sid).maybeSingle();
+    if (!stu) return { ok: false, error: 'student_not_found' };
+    const amount = Number(payload.amount || 0);
+    if (!Number.isFinite(amount) || amount <= 0) return { ok: false, error: 'invalid_amount' };
+    const { data: ins, error } = await admin.from('ss_fee_records').insert({
+      school_id: sid,
+      student_id: studentId,
+      local_id: 'ai-fee-' + tag,
+      student_name: (stu as { name: string }).name,
+      cls: (stu as { cls: string }).cls,
+      month: String(payload.month || '').slice(0, 10),
+      fee_type: String(payload.feeType || 'Tuition').slice(0, 40),
+      amount,
+      status: 'Collected',
+      record_date: istDate,
+    }).select('id').single();
+    if (error || !ins) return { ok: false, error: error?.message || 'insert_failed' };
+    const v = await verifyWrite(admin, sid, 'ss_fee_records', ins.id, { status: 'Collected', amount });
+    return { ok: v.verified, error: v.verified ? undefined : 'verification_failed', insertedId: ins.id, verified: v.verified, row: v.row };
+  }
+
+  if (actionType === 'create_exam') {
+    const { data: ins, error } = await admin.from('ss_exams').insert({
+      school_id: sid,
+      local_id: 'ai-ex-' + tag,
+      name: String(payload.name || '').slice(0, 120),
+      cls: String(payload.cls || '').slice(0, 40),
+      subject: String(payload.subject || '').slice(0, 80),
+      exam_date: payload.examDate ? String(payload.examDate).slice(0, 10) : null,
+      total: Number(payload.total || 100),
+    }).select('id').single();
+    if (error || !ins) return { ok: false, error: error?.message || 'insert_failed' };
+    const v = await verifyWrite(admin, sid, 'ss_exams', ins.id, { name: String(payload.name || '').slice(0, 120), cls: String(payload.cls || '').slice(0, 40) });
+    return { ok: v.verified, error: v.verified ? undefined : 'verification_failed', insertedId: ins.id, verified: v.verified, row: v.row };
+  }
+
+  return { ok: false, error: 'unsupported_action_type' };
+}
+
+function toolProposal(def: ToolDef, args: Record<string, unknown>): { action_type: string; target_table: string; preview_summary: string; payload: Record<string, unknown> } {
+  const istDate = istToday().iso;
+  switch (def.name) {
+    case 'markAttendance': {
+      const records = (args.records as Array<{ studentId: string; status: string }>) || [];
+      return { action_type: 'mark_attendance', target_table: 'ss_attendance', preview_summary: `Mark attendance for ${args.cls} on ${args.date} (${records.length} students)`, payload: { cls: args.cls, date: args.date, records } };
+    }
+    case 'addStudent':
+      return { action_type: 'add_student', target_table: 'ss_students', preview_summary: `Add student ${args.name} (${args.cls})`, payload: { name: args.name, cls: args.cls, guardian: args.guardian, phone: args.phone || '' } };
+    case 'recordFeePayment':
+      return { action_type: 'record_fee_payment', target_table: 'ss_fee_records', preview_summary: `Record ₹${args.amount} fee payment (${args.month})`, payload: { studentId: args.studentId, amount: args.amount, month: args.month, feeType: args.feeType || 'Tuition' } };
+    case 'createNotice':
+      return { action_type: 'create_notice', target_table: 'ss_notices', preview_summary: `Publish notice: ${String(args.title).slice(0, 90)}`, payload: { title: args.title, body: args.body, date: args.date || istDate } };
+    case 'createHomework':
+      return { action_type: 'assign_homework', target_table: 'ss_homework', preview_summary: `Assign ${args.cls} ${args.subject} homework`, payload: { cls: args.cls, subject: args.subject, title: args.title, due: args.due || istDate } };
+    case 'createExam':
+      return { action_type: 'create_exam', target_table: 'ss_exams', preview_summary: `Create exam ${args.name} (${args.cls} ${args.subject})`, payload: { name: args.name, cls: args.cls, subject: args.subject, examDate: args.examDate || null, total: args.total || 100 } };
+    case 'draftFeeReminder':
+      return { action_type: 'draft_fee_reminder', target_table: 'none', preview_summary: 'Fee reminder draft (amounts from verified context only)', payload: { studentId: args.studentId || null, cls: args.cls || null, body: args.body } };
+    default:
+      return { action_type: 'create_task', target_table: 'ss_ai_tasks', preview_summary: String(args.title || 'AI task'), payload: { ...args } };
+  }
+}
+
+// The single entry point for the orchestrator loop. Role + scope checks run
+// first; reads execute in parallel at the caller; writes stage an approval
+// in chat (Ask) and only execute directly when opts.execute is true.
+export async function executeToolCall(
+  admin: any,
+  auth: AuthContext,
+  name: string,
+  args: Record<string, unknown>,
+  opts?: { conversationId?: string | null; agent?: string; execute?: boolean },
+): Promise<Record<string, unknown>> {
+  const def = TOOL_REGISTRY.find((t) => t.name === name);
+  if (!def) return { ok: false, error: 'unknown_tool' };
+  if (!def.roles.includes(auth.role)) return { ok: false, error: 'role_forbidden' };
+  const v = validateToolCall(def, args);
+  if (!v.ok) return { ok: false, error: v.error };
+  // Central scope checks before any query or write.
+  if (typeof args.cls === 'string' && args.cls && !classScopeOk(auth, args.cls)) return { ok: false, error: 'class_not_allowed' };
+  if (typeof args.studentId === 'string' && args.studentId && auth.role === 'parent' && auth.allowedStudentId !== args.studentId) {
+    return { ok: false, error: 'student_not_allowed' };
+  }
+  if (def.kind === 'read') {
+    const data = await READ_EXECUTORS[name](admin, auth, args);
+    if (data && typeof data === 'object' && (data as { error?: string }).error) {
+      return { ok: false, error: (data as { error: string }).error };
+    }
+    return { ok: true, data };
+  }
+  // WRITE path.
+  const proposal = toolProposal(def, args);
+  if (opts?.execute) {
+    const exec = await executeWriteAction(admin, auth, proposal.action_type, proposal.payload, opts.conversationId || '');
+    if (!exec.ok) return { ok: false, error: exec.error || 'write_failed' };
+    return { ok: true, executed: true, verified: exec.verified, row: exec.row, draftOnly: exec.draftOnly || false };
+  }
+  const idemKey = `${auth.schoolId}:${opts?.conversationId || 'single'}:${proposal.action_type}:${Date.now()}`;
+  const { data: apprRow, error } = await admin.from('ss_ai_action_approvals').insert({
+    school_id: auth.schoolId,
+    conversation_id: opts?.conversationId || null,
+    requested_by_role: auth.role,
+    requested_by_id: auth.actorId,
+    agent_name: opts?.agent || 'operations',
+    action_type: proposal.action_type,
+    target_table: proposal.target_table,
+    preview_summary: proposal.preview_summary,
+    payload_json: proposal.payload,
+    idempotency_key: idemKey,
+    status: 'pending',
+  }).select('id, action_type, preview_summary, status').maybeSingle();
+  if (error || !apprRow) return { ok: false, error: 'approval_stage_failed' };
+  return { ok: true, staged: true, approval: apprRow };
 }

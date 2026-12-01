@@ -35,7 +35,7 @@
 'use strict';
 
 /* ================= constants ================= */
-var APP_VERSION = 181;
+var APP_VERSION = 182;
 var DB_KEY = 'schoolSaathiDBv1';
 var SESSION_KEY = 'schoolSaathiSession';
 var SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // Phase 1 (CR-1/H-1): absolute max age of a local session — 30 days from the interactive login.
@@ -8281,9 +8281,38 @@ function changeSession(v) {
   db.profile.session = v; saveDB(db);
   toast(t('tSessionChanged') + ' ' + v);
 }
+// v182 Phase 4: the AI Command Center module is LAZY-LOADED — it is NOT in
+// index.html, so it adds zero boot delay. The first open of the AI view
+// fetches js/modules/ai-center.js once (cached afterwards, and precached by
+// sw.js for offline), shows a skeleton meanwhile, and re-renders on arrival.
+// A failed load shows a retry instead of a blank page.
+var _aiModuleState = 'idle'; // idle | loading | loaded | failed
+function aiLoadModule() {
+  var p = $('page');
+  if (typeof aiCenterPage !== 'undefined') { _aiModuleState = 'loaded'; renderPage(); return; }
+  if (_aiModuleState === 'loading') return; // already fetching — keep the skeleton
+  _aiModuleState = 'loading';
+  if (p) p.innerHTML = '<div class="card"><div class="empty">✨ ' + t('loading') + ' — AI Command Center</div></div>';
+  var s = document.createElement('script');
+  s.src = 'js/modules/ai-center.js?v=' + APP_VERSION;
+  s.onload = function () { _aiModuleState = 'loaded'; renderPage(); };
+  s.onerror = function () {
+    _aiModuleState = 'failed';
+    if (p) p.innerHTML = '<div class="card"><div class="empty">AI Command Center load nahi ho paya — network check karke retry karein.<br><br><button class="btn ai-gold-btn" onclick="aiRetryModule()">↻ Retry</button></div></div>';
+  };
+  document.head.appendChild(s);
+}
+function aiRetryModule() { _aiModuleState = 'idle'; aiLoadModule(); }
+
 function renderPage() {
   var p = $('page');
   hideTip();
+  // v182 Phase 4: AI view with the module not yet loaded → fetch it (once)
+  // and render the skeleton; the onload re-renders the real page.
+  if (state.view === 'ai' && typeof aiCenterPage === 'undefined') {
+    aiLoadModule();
+    return;
+  }
   var pages = state.role === 'school' ? PAGE_SCHOOL : state.role === 'teacher' ? PAGE_TEACHER : state.role === 'student' ? PAGE_STUDENT : state.role === 'principal' ? PAGE_PRINCIPAL : state.role === 'accountant' ? PAGE_ACCOUNTANT : state.role === 'staff' ? PAGE_STAFF : state.role === 'parent' ? PAGE_PARENT : state.role === 'superadmin' ? PAGE_SUPERADMIN : PAGE_STUDENT;
   var fn = pages[state.view];
   if (!fn) {

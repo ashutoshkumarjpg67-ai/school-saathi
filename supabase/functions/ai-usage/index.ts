@@ -44,8 +44,9 @@ Deno.serve(async (req: Request) => {
   const allowedLevels = allowedDocLevelsForRole(auth.role);
 
   const [usageR, convR, apprR, taskR, docR] = await Promise.all([
-    admin.from('ss_ai_usage_logs').select('est_cost_usd, tokens_in, tokens_out')
-      .eq('school_id', auth.schoolId).gte('created_at', monthStart),
+    admin.from('ss_ai_usage_logs').select('est_cost_usd, tokens_in, tokens_out, latency_ms, created_at')
+      .eq('school_id', auth.schoolId).gte('created_at', monthStart)
+      .order('created_at', { ascending: false }),
     admin.from('ss_ai_conversations').select('id, title, active_agent, updated_at')
       .eq('school_id', auth.schoolId).eq('actor_id', auth.actorId)
       .order('updated_at', { ascending: false }).limit(20),
@@ -64,6 +65,21 @@ Deno.serve(async (req: Request) => {
 
   const uRows = usageR.data || [];
   const estCostUsd = uRows.reduce((s: number, r: { est_cost_usd: number }) => s + Number(r.est_cost_usd || 0), 0);
+  // v182 performance: latency is logged per call and shown in Settings/Usage
+  // so slowness is visible, not hidden. Rows are ordered newest-first.
+  const latRows = uRows.filter((r: { latency_ms?: number }) => Number(r.latency_ms || 0) > 0);
+  const lastLatencyMs = latRows.length ? Number(latRows[0].latency_ms || 0) : 0;
+  const avgLatencyMs = latRows.length
+    ? Math.round(latRows.reduce((s: number, r: { latency_ms?: number }) => s + Number(r.latency_ms || 0), 0) / latRows.length)
+    : 0;
+  // v182 Phase 0 defect #10: the UI showed "0 / 500" with no model or key
+  // status, so nobody could tell whether AI was even configured. The count
+  // itself is server-side (rows in ss_ai_usage_logs this month); model is
+  // the latest model used, keyConfigured is a boolean only — never the key.
+  const { data: latestModelRow } = await admin.from('ss_ai_usage_logs')
+    .select('model').eq('school_id', auth.schoolId)
+    .order('created_at', { ascending: false }).limit(1).maybeSingle();
+  const keyConfigured = !!(Deno.env.get('GEMINI_API_KEY') || '').trim();
 
   return jsonRes({
     ok: true,
@@ -71,6 +87,10 @@ Deno.serve(async (req: Request) => {
       monthCount: uRows.length,
       cap: MONTHLY_SCHOOL_CAP,
       estCostUsd: Math.round(estCostUsd * 1_000_000) / 1_000_000,
+      model: (latestModelRow as { model?: string } | null)?.model || 'gemini-3.1-flash-lite-preview',
+      keyConfigured,
+      lastLatencyMs,
+      avgLatencyMs,
     },
     conversations: convR.data || [],
     approvals: apprR.data || [],
