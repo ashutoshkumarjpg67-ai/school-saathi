@@ -959,7 +959,7 @@ export async function executeToolCall(
   auth: AuthContext,
   name: string,
   args: Record<string, unknown>,
-  opts?: { conversationId?: string | null; agent?: string; execute?: boolean },
+  opts?: { conversationId?: string | null; agent?: string; execute?: boolean; runId?: string },
 ): Promise<Record<string, unknown>> {
   const resolvedName = resolveToolName(name);
   const def = TOOL_REGISTRY.find((t) => t.name === resolvedName);
@@ -1001,6 +1001,10 @@ export async function executeToolCall(
     payload_json: proposal.payload,
     idempotency_key: idemKey,
     status: 'pending',
+    // Phase 0 runId threading (migration 70 adds run_id): link the staged
+    // approval to the automation run that produced it. Only sent when the
+    // caller provides a run id, so chat callers are unaffected.
+    ...(opts?.runId ? { run_id: opts.runId } : {}),
   }).select('id, action_type, preview_summary, status').maybeSingle();
   if (error || !apprRow) return { ok: false, error: 'approval_stage_failed' };
   return { ok: true, staged: true, approval: apprRow };

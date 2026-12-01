@@ -16,7 +16,7 @@
 // Cloud API. Until then, delivery is always 'in_app_draft_only'.
 
 import { createServiceClient } from '../_shared/auth.ts';
-import { runAutomationTask } from '../_shared/automation.ts';
+import { runAutomationTask, fetchActiveSchools } from '../_shared/automation.ts';
 import { TASK_KEYS } from '../_shared/permissions.ts';
 
 const CORS = {
@@ -51,12 +51,21 @@ Deno.serve(async (req: Request) => {
   const schoolIds = Array.isArray(body.schoolIds) ? (body.schoolIds as string[]) : null;
 
   const admin = createServiceClient();
-  let q = admin.from('ss_schools').select('id, name').eq('status', 'active').limit(100);
-  if (schoolIds && schoolIds.length) q = q.in('id', schoolIds);
-  const { data: schools } = await q;
+  // 0.4: page through ALL active schools via fetchActiveSchools
+  // (_shared/automation.ts). Any page error fails closed with 500 —
+  // never a 200 with schools: 0.
+  let schools: Array<{ id: string; name: string }>;
+  try {
+    schools = await fetchActiveSchools(admin, schoolIds);
+  } catch {
+    return jsonRes({ ok: false, error: 'school_query_failed' }, 500);
+  }
 
   const runs: Array<Record<string, unknown>> = [];
-  for (const sch of ((schools || []) as Array<{ id: string; name: string }>)) {
+  // 0.5: additive budget warnings/breaches surfaced by automation.ts
+  // (details.budgetWarning, reason 'budget_cap_reached').
+  const warnings: Array<Record<string, unknown>> = [];
+  for (const sch of schools) {
     const auth = {
       schoolId: sch.id,
       schoolName: sch.name || 'School',
@@ -72,6 +81,13 @@ Deno.serve(async (req: Request) => {
     settled.forEach((s, i) => {
       if (s.status === 'fulfilled') {
         runs.push({ schoolId: sch.id, taskKey: taskKeys[i], status: s.value.status, reason: s.value.reason || null });
+        const d = ((s.value.details || {}) as Record<string, unknown>);
+        if (d.budgetWarning) {
+          warnings.push({ schoolId: sch.id, taskKey: taskKeys[i], type: 'budget_warning', count: d.budgetCount ?? null, cap: d.budgetCap ?? null, schoolCount: d.budgetSchoolCount ?? null, schoolCap: d.budgetSchoolCap ?? null });
+        }
+        if (s.value.reason === 'budget_cap_reached') {
+          warnings.push({ schoolId: sch.id, taskKey: taskKeys[i], type: 'budget_cap_reached', count: d.budgetCount ?? null, cap: d.budgetCap ?? null, schoolCount: d.budgetSchoolCount ?? null, schoolCap: d.budgetSchoolCap ?? null });
+        }
       } else {
         // Surface the rejection message (truncated) — a bare
         // 'runner_exception' makes automation failures undebuggable.
@@ -81,10 +97,16 @@ Deno.serve(async (req: Request) => {
     });
   }
 
+  // 0.4: additive summary counts — runs by status. already_ran skips are
+  // logged by automation.ts (0.3 claim conflict); the runner just reports.
+  const byStatus: Record<string, number> = {};
+  for (const r of runs) byStatus[String(r.status)] = (byStatus[String(r.status)] || 0) + 1;
   return jsonRes({
     ok: true,
-    schools: (schools || []).length,
+    schools: schools.length,
     runs,
+    summary: { schools: schools.length, runs: runs.length, byStatus },
+    warnings,
     delivery: 'in_app_draft_only',
   });
 });

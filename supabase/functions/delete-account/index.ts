@@ -105,6 +105,7 @@ const CHILD_TABLES = [
   'ss_ai_automation_settings',
   'ss_ai_automation_global',
   'ss_ai_automation_runs',
+  'ss_ai_automation_budgets', // Phase 0 (SQL 70) — per-school/per-task run caps
 ]
 
 // Storage buckets holding per-school objects, always under the

@@ -10,12 +10,25 @@
 //   always_allow -> write tools execute + verify (ok)
 //   not_allow    -> task skipped and logged
 // Global kill switch (ss_ai_automation_global.paused) skips every task.
-// Idempotency: one run per (school, task, IST date) — a retry can never
-// act twice (unique ss_ai_automation_runs.idempotency_key).
+// Idempotency: CLAIM pattern (Phase 0, item 0.3) — one run per (school,
+// task, IST date). runAutomationTask inserts a 'running' row holding the
+// day's idempotency_key (unique ss_ai_automation_runs.idempotency_key)
+// BEFORE executing; a duplicate-key failure means the task already ran.
+// Success/draft UPDATEs the claim row; any failure DELETEs it and logs a
+// keyless failure row, so the key is free for a same-day retry. KNOWN
+// LIMITATION (Phase 1 handoff): a claim row left 'running' by a crashed run
+// blocks the rest of the day until lease reclamation exists — no lease is
+// built in Phase 0.
+
+// Fixed reply for a failed tool round (Phase 0, item 0.2 — mirror of the
+// ai-chat v183 fail-closed fix). Deliberately generic, never
+// student-specific: the model must not invent the numbers it could not fetch.
+export const TOOL_LOOKUP_FAILED_REPLY =
+  'Automation could not retrieve the school data for this task — the data lookup failed. No report was stored. Please retry the task or check the school data.';
 
 import { istToday, AGENTS } from './orchestrator.ts';
 import { buildAgentSystemInstruction } from './orchestrator.ts';
-import { fetchAuthorizedContext, toolsForRole, toolsToFunctionDeclarations, executeToolCall } from './tools.ts';
+import { fetchAuthorizedContext, toolsForRole, toolsToFunctionDeclarations, executeToolCall, allToolCallsFailed } from './tools.ts';
 import { getSchoolMemory, formatMemoryForPrompt } from './memory.ts';
 import { getTaskPermission, isAutomationPaused } from './permissions.ts';
 import { callGemini, callGeminiWithTools } from './gemini.ts';
@@ -83,6 +96,28 @@ export function buildIdempotencyKey(schoolId: string, taskKey: string, dateIso: 
   return `${schoolId}:${taskKey}:${dateIso}`;
 }
 
+// Phase 0, item 0.4 — silent-success fix: page through ALL active
+// schools (page size 100) instead of silently capping at 100 and
+// reporting success. Any page error THROWS (the runner maps it to
+// 500 school_query_failed) — a DB outage must never look like a
+// successful empty run. schoolIds, when given, filters the pages.
+export async function fetchActiveSchools(
+  admin: any,
+  schoolIds?: string[] | null,
+): Promise<Array<{ id: string; name: string }>> {
+  const schools: Array<{ id: string; name: string }> = [];
+  for (let from = 0; ; from += 100) {
+    let q: any = admin.from('ss_schools').select('id, name').eq('status', 'active').range(from, from + 99);
+    if (schoolIds && schoolIds.length) q = q.in('id', schoolIds);
+    const { data, error } = await q;
+    if (error) throw new Error('school_query_failed');
+    const page = ((data || []) as Array<{ id: string; name: string }>);
+    schools.push(...page);
+    if (page.length < 100) break;
+  }
+  return schools;
+}
+
 export interface ModelCalls {
   callWithTools: typeof callGeminiWithTools;
   callText: typeof callGemini;
@@ -104,8 +139,8 @@ async function runTaskWithTools(
   agent: string,
   prompt: string,
   model: ModelCalls,
-  opts: { conversationId?: string | null; executeWrites?: boolean },
-): Promise<{ text: string; stagedApproval: Record<string, unknown> | null; executed: boolean; draftOnly: boolean; tokensIn: number; tokensOut: number; estCostUsd: number; latencyMs: number; model: string }> {
+  opts: { conversationId?: string | null; executeWrites?: boolean; runId?: string },
+): Promise<{ text: string; stagedApproval: Record<string, unknown> | null; executed: boolean; draftOnly: boolean; tokensIn: number; tokensOut: number; estCostUsd: number; latencyMs: number; model: string; toolRoundFailed: boolean }> {
   const [baseContext, memoryRows] = await Promise.all([
     fetchAuthorizedContext(admin, auth, agent as never),
     getSchoolMemory(admin, auth.schoolId),
@@ -124,6 +159,10 @@ async function runTaskWithTools(
   let executed = false;
   let draftOnly = false;
 
+  // 0.2: record every tool call so the caller can tell a total lookup
+  // failure (every call errored) from a partial one (some calls worked).
+  const toolCallsMade: Array<{ name: string; result: Record<string, unknown> }> = [];
+  let toolRoundFailed = false;
   if (toolDecls.length) {
     const toolRound = await model.callWithTools({
       systemInstruction: systemInstruction + '\n\nTOOLS: Use the function tools for all school data. Report ONLY what the tools return. A write tool stages an approval (Ask) or executes when the runner allows it — never claim a write is done until verified.',
@@ -131,16 +170,19 @@ async function runTaskWithTools(
       maxOutputTokens: 2048,
       tools: toolDecls,
     });
+    // Count the tool round's tokens/cost/latency even when it fails — the
+    // caller still reports them on the run row.
+    tokensIn += toolRound.tokensIn || 0;
+    tokensOut += toolRound.tokensOut || 0;
+    estCostUsd += toolRound.estCostUsd || 0;
+    latencyMs += toolRound.latencyMs || 0;
+    usedModel = toolRound.model || usedModel;
     if (toolRound.ok && toolRound.functionCalls.length > 0) {
-      tokensIn += toolRound.tokensIn;
-      tokensOut += toolRound.tokensOut;
-      estCostUsd += toolRound.estCostUsd;
-      latencyMs += toolRound.latencyMs;
-      usedModel = toolRound.model;
       const results = await Promise.all(toolRound.functionCalls.map(async (fc) => ({
         name: fc.name,
-        result: await executeToolCall(admin, auth, fc.name, fc.args, { conversationId: opts.conversationId || null, agent, execute: opts.executeWrites === true }),
+        result: await executeToolCall(admin, auth, fc.name, fc.args, { conversationId: opts.conversationId || null, agent, execute: opts.executeWrites === true, runId: opts.runId }),
       })));
+      toolCallsMade.push(...results);
       for (const r of results) {
         const rr = r.result as { staged?: boolean; approval?: Record<string, unknown>; executed?: boolean; draftOnly?: boolean };
         if (rr.staged && !stagedApproval) stagedApproval = rr.approval || null;
@@ -150,10 +192,31 @@ async function runTaskWithTools(
       toolResultsText = '\n\nTOOL RESULTS (verified from the school database):\n' +
         results.map((r) => `${r.name}: ${JSON.stringify(r.result)}`).join('\n');
     }
+    // 0.2 fail-closed (mirror of the ai-chat v183 fix): the tool round
+    // failed outright, or EVERY tool call failed. A free-form final answer
+    // here would let the model invent the numbers it could not fetch, so
+    // return the fixed generic reply WITHOUT a final text call. The tool
+    // round's tokens/cost/latency are already counted above; stagedApproval
+    // stays null and executed stays false.
+    if (!toolRound.ok || allToolCallsFailed(toolCallsMade)) {
+      toolRoundFailed = true;
+      return {
+        text: TOOL_LOOKUP_FAILED_REPLY,
+        stagedApproval: null,
+        executed: false,
+        draftOnly: false,
+        tokensIn,
+        tokensOut,
+        estCostUsd,
+        latencyMs,
+        model: usedModel,
+        toolRoundFailed,
+      };
+    }
   }
 
   const final = await model.callText({
-    systemInstruction,
+    systemInstruction: systemInstruction + (toolResultsText ? '\n\nIf a tool returned an error, say so plainly and do not invent a replacement.' : ''),
     messages: [
       { role: 'user', text: prompt },
       ...(toolResultsText ? [{ role: 'user' as const, text: 'TOOL RESULTS for the task above:' + toolResultsText }] : []),
@@ -175,6 +238,7 @@ async function runTaskWithTools(
     estCostUsd,
     latencyMs,
     model: usedModel,
+    toolRoundFailed,
   };
 }
 
@@ -190,16 +254,123 @@ export async function logAutomationRun(
   taskKey: string,
   run: TaskRunResult,
   idempotencyKey: string,
+  opts?: { latencyMs?: number; attemptCount?: number; idempotencyKey?: string | null },
 ): Promise<void> {
+  // opts.idempotencyKey overrides the positional key when present — pass
+  // null for a keyless log row (SQL 66's unique constraint allows multiple
+  // NULL idempotency keys, so a keyless row never blocks a same-day retry).
+  const key = opts && 'idempotencyKey' in opts ? (opts.idempotencyKey ?? null) : idempotencyKey;
   await admin.from('ss_ai_automation_runs').insert({
     school_id: schoolId,
     task_key: taskKey,
     status: run.status,
     details_json: { ...run.details, reason: run.reason || null },
-    idempotency_key: idempotencyKey,
+    idempotency_key: key,
     tokens_in: run.tokensIn,
     tokens_out: run.tokensOut,
     est_cost_usd: run.estCostUsd,
+    latency_ms: opts?.latencyMs ?? run.latencyMs ?? 0,
+    attempt_count: opts?.attemptCount ?? 1,
+  });
+}
+
+// Phase 0, item 0.5 — cost guardrails (enforcement). Reads
+// ss_ai_automation_budgets (migration 70). Row lookup order: a row for the
+// exact task_key, else the school-wide '*' row, else the defaults
+// (school-wide 32 runs/day, per-task 4 runs/day; warn at 75% of cap).
+// Counting: today's rows for the school (run_at >= IST today) with status
+// in ('ok', 'draft_created', 'running') — the key-holding runs. A capped
+// task must not consume a claim, so the caller checks BEFORE claiming.
+// If the budgets-table query errors (migration 70 not yet applied), this
+// returns allowed:true with budgetCheckError set — execution is never
+// blocked on a missing table; the caller records the error in run details.
+export interface BudgetCheckResult {
+  allowed: boolean;
+  count: number; // today's key-holding runs for this task
+  cap: number; // per-task cap
+  warnAt: number; // per-task warn threshold
+  schoolCount: number; // today's key-holding runs for the whole school
+  schoolCap: number; // school-wide cap
+  budgetWarning: boolean;
+  budgetCheckError?: string;
+}
+
+export async function checkAutomationBudget(
+  admin: any,
+  schoolId: string,
+  taskKey: string,
+  dateIso: string,
+): Promise<BudgetCheckResult> {
+  const DEFAULT_SCHOOL_CAP = 32;
+  const DEFAULT_TASK_CAP = 4;
+  const WARN_FRACTION = 0.75;
+  const fallback: BudgetCheckResult = {
+    allowed: true,
+    count: 0,
+    cap: DEFAULT_TASK_CAP,
+    warnAt: Math.floor(DEFAULT_TASK_CAP * WARN_FRACTION),
+    schoolCount: 0,
+    schoolCap: DEFAULT_SCHOOL_CAP,
+    budgetWarning: false,
+  };
+  try {
+    const { data: rows, error } = await admin.from('ss_ai_automation_budgets')
+      .select('task_key, max_runs_per_day, warn_at_runs').eq('school_id', schoolId);
+    if (error) throw new Error((error as { message?: string }).message || 'budgets_query_failed');
+    const list = ((rows || []) as Array<{ task_key: string; max_runs_per_day: number; warn_at_runs: number | null }>);
+    const specific = list.find((r) => r.task_key === taskKey);
+    const schoolWide = list.find((r) => r.task_key === '*');
+    const perTaskCap = specific?.max_runs_per_day ?? DEFAULT_TASK_CAP;
+    const schoolCap = schoolWide?.max_runs_per_day ?? DEFAULT_SCHOOL_CAP;
+    const warnAt = specific?.warn_at_runs ?? Math.floor(perTaskCap * WARN_FRACTION);
+    const schoolWarnAt = schoolWide?.warn_at_runs ?? Math.floor(schoolCap * WARN_FRACTION);
+    const dayStart = `${dateIso}T00:00:00+05:30`;
+    const { data: today, error: countErr } = await admin.from('ss_ai_automation_runs')
+      .select('id, task_key').eq('school_id', schoolId)
+      .gte('run_at', dayStart).in('status', ['ok', 'draft_created', 'running']);
+    if (countErr) throw new Error((countErr as { message?: string }).message || 'budget_count_failed');
+    const rowsToday = ((today || []) as Array<{ task_key: string }>);
+    const count = rowsToday.filter((r) => r.task_key === taskKey).length;
+    const schoolCount = rowsToday.length;
+    return {
+      allowed: count < perTaskCap && schoolCount < schoolCap,
+      count,
+      cap: perTaskCap,
+      warnAt,
+      schoolCount,
+      schoolCap,
+      budgetWarning: count >= warnAt || schoolCount >= schoolWarnAt,
+    };
+  } catch (e) {
+    return {
+      ...fallback,
+      budgetCheckError: e instanceof Error ? e.message.slice(0, 180) : 'budget_check_failed',
+    };
+  }
+}
+
+// One alert task row per school per task per day when the budget cap is hit.
+// Deduped on (school_id, title, due_date): a second capped run the same day
+// finds the existing row and creates nothing.
+async function createBudgetCapAlertTask(
+  admin: any,
+  schoolId: string,
+  taskKey: string,
+  dateIso: string,
+  agent: string,
+): Promise<void> {
+  const title = `Automation budget cap reached — ${taskKey} — ${dateIso}`;
+  const { data: existing } = await admin.from('ss_ai_tasks')
+    .select('id').eq('school_id', schoolId).eq('title', title).eq('due_date', dateIso).maybeSingle();
+  if (existing) return;
+  await admin.from('ss_ai_tasks').insert({
+    school_id: schoolId,
+    title,
+    description: `Automation task ${taskKey} hit its daily run budget on ${dateIso} (IST) and was skipped. Raise the cap in ss_ai_automation_budgets or wait until tomorrow.`,
+    assigned_to_role: 'school',
+    priority: 'high',
+    due_date: dateIso,
+    created_by_agent: agent,
   });
 }
 
@@ -226,29 +397,92 @@ export async function runAutomationTask(
   // cache right after a migration), the failure is logged with its message
   // instead of vanishing as an unlogged runner_exception.
   const model: ModelCalls = opts?.model || { callWithTools: callGeminiWithTools, callText: callGemini };
+  // The claim row id, once inserted. The catch block uses it to delete a
+  // claim left behind by a crashed run and log the failure keyless.
+  let claimId: string | null = null;
   try {
-    // Idempotency: one run per (school, task, IST date).
-    const { data: existing } = await admin.from('ss_ai_automation_runs')
-      .select('id, status').eq('idempotency_key', idemKey).maybeSingle();
-    if (existing) {
-      return { ...base, status: 'skipped', reason: 'already_ran', details: { ...base.details, existingRunId: (existing as { id: string }).id } };
-    }
-
-    // Kill switch first, then the per-task permission (default Ask).
+    // Kill switch first, then the per-task permission (default Ask). Both
+    // log KEYLESS skip rows (idempotency_key NULL) so a skip never consumes
+    // the day's key — a retry later the same day can still run.
     if (await isAutomationPaused(admin, auth.schoolId)) {
       const run = { ...base, status: 'skipped' as const, reason: 'automation_paused' };
-      await logAutomationRun(admin, auth.schoolId, taskKey, run, idemKey);
+      await logAutomationRun(admin, auth.schoolId, taskKey, run, idemKey, { idempotencyKey: null });
       return run;
     }
     const permission = await getTaskPermission(admin, auth.schoolId, taskKey);
     if (permission === 'not_allow') {
       const run = { ...base, status: 'skipped' as const, reason: 'permission_not_allow' };
-      await logAutomationRun(admin, auth.schoolId, taskKey, run, idemKey);
+      await logAutomationRun(admin, auth.schoolId, taskKey, run, idemKey, { idempotencyKey: null });
       return run;
     }
 
+    // 0.5 budget guardrail — after permission, BEFORE the claim, so a
+    // capped task never consumes a claim.
+    const budget = await checkAutomationBudget(admin, auth.schoolId, taskKey, dateIso);
+    if (budget.budgetCheckError) base.details = { ...base.details, budgetCheckError: budget.budgetCheckError };
+    if (budget.budgetWarning) base.details = { ...base.details, budgetWarning: true, budgetCount: budget.count, budgetCap: budget.cap, budgetSchoolCount: budget.schoolCount, budgetSchoolCap: budget.schoolCap };
+    if (!budget.allowed) {
+      const run = { ...base, status: 'skipped' as const, reason: 'budget_cap_reached', details: { ...base.details, budgetCount: budget.count, budgetCap: budget.cap, budgetSchoolCount: budget.schoolCount, budgetSchoolCap: budget.schoolCap } };
+      await logAutomationRun(admin, auth.schoolId, taskKey, run, idemKey, { idempotencyKey: null });
+      await createBudgetCapAlertTask(admin, auth.schoolId, taskKey, dateIso, def.agent);
+      return run;
+    }
+
+    // 0.3 CLAIM (replaces check-then-insert): insert a 'running' row
+    // holding the day's idempotency key (migration 69 adds 'running' to the
+    // status CHECK plus latency_ms / attempt_count). A duplicate-key failure
+    // means another run already claimed this (school, task, date).
+    const { data: claimRow, error: claimErr } = await admin.from('ss_ai_automation_runs').insert({
+      school_id: auth.schoolId,
+      task_key: taskKey,
+      status: 'running',
+      idempotency_key: idemKey,
+      attempt_count: 1,
+    }).select('id').single();
+    if (claimErr || !claimRow) {
+      const claimMsg = (claimErr as { message?: string } | null)?.message || '';
+      const claimCode = (claimErr as { code?: string } | null)?.code || '';
+      if (claimCode === '23505' || claimMsg.includes('duplicate key')) {
+        const run = { ...base, status: 'skipped' as const, reason: 'already_ran', details: { ...base.details, claimConflict: true } };
+        await logAutomationRun(admin, auth.schoolId, taskKey, run, idemKey, { idempotencyKey: null });
+        return run;
+      }
+      // Any other claim failure (e.g. migration 69 not yet applied, so
+      // 'running' violates the status CHECK) must surface as failed, never
+      // silent. The keyless log insert below uses status 'failed', which
+      // the pre-69 CHECK already admits, so the failure stays visible.
+      const run = { ...base, status: 'failed' as const, reason: 'claim_failed', details: { ...base.details, claimError: claimMsg.slice(0, 180) || 'claim_insert_failed' } };
+      await logAutomationRun(admin, auth.schoolId, taskKey, run, idemKey, { idempotencyKey: null });
+      return run;
+    }
+    claimId = (claimRow as { id: string }).id;
+
+    // Finalize (0.3): success/draft UPDATEs the claim row in place;
+    // any failure DELETEs the claim row and inserts a keyless failure log
+    // row, so the failure is visible but the key is free for a same-day
+    // retry. budgetWarning (set above) rides in result.details and lands
+    // in the claim row's details_json on success.
+    const finalize = async (result: TaskRunResult): Promise<TaskRunResult> => {
+      if (result.status === 'ok' || result.status === 'draft_created') {
+        const { error: updErr } = await admin.from('ss_ai_automation_runs').update({
+          status: result.status,
+          details_json: { ...result.details, reason: result.reason || null },
+          tokens_in: result.tokensIn,
+          tokens_out: result.tokensOut,
+          est_cost_usd: result.estCostUsd,
+          latency_ms: result.latencyMs,
+        }).eq('id', claimId);
+        if (updErr) result.details = { ...result.details, claimFinalizeError: ((updErr as { message?: string }).message || 'claim_update_failed').slice(0, 180) };
+        return result;
+      }
+      await admin.from('ss_ai_automation_runs').delete().eq('id', claimId);
+      await logAutomationRun(admin, auth.schoolId, taskKey, result, idemKey, { idempotencyKey: null, latencyMs: result.latencyMs, attemptCount: 1 });
+      return result;
+    };
+
     const out = await runTaskWithTools(admin, auth, def.agent, def.prompt(dateIso, ist.session), model, {
       executeWrites: permission === 'always_allow',
+      runId: claimId,
     });
     const result: TaskRunResult = {
       ...base,
@@ -258,36 +492,39 @@ export async function runAutomationTask(
       latencyMs: out.latencyMs,
       details: { ...base.details, model: out.model, permission },
     };
+    // 0.2: total tool-lookup failure — no report was stored, no task is
+    // created; the failure path deletes the claim and logs keyless.
+    if (out.toolRoundFailed) {
+      result.status = 'failed';
+      result.reason = 'tool_lookup_failed';
+      return finalize(result);
+    }
     if (!out.text && !out.stagedApproval && !out.executed) {
       result.status = 'failed';
       result.reason = 'empty_model_reply';
-      await logAutomationRun(admin, auth.schoolId, taskKey, result, idemKey);
-      return result;
+      return finalize(result);
     }
     if (out.stagedApproval) {
       result.status = 'draft_created';
       result.details = { ...result.details, approvalId: (out.stagedApproval as { id?: string }).id || null, actionType: (out.stagedApproval as { action_type?: string }).action_type || null };
-      await logAutomationRun(admin, auth.schoolId, taskKey, result, idemKey);
-      return result;
+      return finalize(result);
     }
     if (out.executed) {
       // A draft-only action (fee reminder) that auto-executed is still a
       // draft — it was approved, never sent. Report it as draft_created.
       result.status = out.draftOnly ? 'draft_created' : 'ok';
       result.details = { ...result.details, executedWrite: true, draftOnly: out.draftOnly };
-      await logAutomationRun(admin, auth.schoolId, taskKey, result, idemKey);
-      return result;
+      return finalize(result);
     }
     const outcome = parseOutcome(out.text);
     if (outcome === 'none') {
       result.status = 'ok';
       result.details = { ...result.details, outcome: 'none' };
-      await logAutomationRun(admin, auth.schoolId, taskKey, result, idemKey);
-      return result;
+      return finalize(result);
     }
     // Read-only output (briefing / report / draft text): store it as an AI
     // Task so the admin can read it in Approvals → AI Tasks. Nothing leaves
-    // the app.
+    // the app. The task links back to this run via run_id (migration 70).
     const { data: taskRow, error: taskErr } = await admin.from('ss_ai_tasks').insert({
       school_id: auth.schoolId,
       title: `${def.titleEn} — ${dateIso}`,
@@ -297,20 +534,25 @@ export async function runAutomationTask(
       due_date: dateIso,
       created_by_agent: def.agent,
       source_conversation_id: null,
+      run_id: claimId,
     }).select('id').single();
     if (taskErr || !taskRow) {
       result.status = 'failed';
       result.reason = 'task_store_failed';
-      await logAutomationRun(admin, auth.schoolId, taskKey, result, idemKey);
-      return result;
+      return finalize(result);
     }
     result.status = 'draft_created';
     result.details = { ...result.details, taskId: (taskRow as { id: string }).id, outcome };
-    await logAutomationRun(admin, auth.schoolId, taskKey, result, idemKey);
-    return result;
+    return finalize(result);
   } catch (e) {
     const run = { ...base, status: 'failed' as const, reason: e instanceof Error ? e.message.slice(0, 180) : 'automation_exception' };
-    await logAutomationRun(admin, auth.schoolId, taskKey, run, idemKey);
+    if (claimId) {
+      // A run that threw mid-flight (including during finalize) must not
+      // leave a 'running' claim behind: delete it, then log the failure
+      // keyless so the key is free for a same-day retry.
+      try { await admin.from('ss_ai_automation_runs').delete().eq('id', claimId); } catch { /* keyless log below still runs */ }
+    }
+    await logAutomationRun(admin, auth.schoolId, taskKey, run, idemKey, { idempotencyKey: null, latencyMs: run.latencyMs });
     return run;
   }
 }
