@@ -1,4 +1,4 @@
-/* School Saathi — Enterprise AI Command Center UI (v184)
+/* School Saathi — Enterprise AI Command Center UI (v185)
    Unified Voice + Text Command Hub, Navy-Blue (#2B2D7B) & Gold (#F59E0B), bilingual (EN/HI), zero-fake-stats.
    All AI responses are HTML-escaped via esc() before rendering (zero raw HTML injection). */
 
@@ -48,6 +48,7 @@ var aiState = {
   messages: [],
   tasks: [],
   approvals: [],
+  approvalsLoaded: false, // v185 Q-5: true once the first aiRefreshDashboard() resolves; until then the UI shows "—", never a false 0
   docs: [],
   history: [],
   usage: { monthCount: 0, cap: 500, estCostUsd: 0, model: '', keyConfigured: false, lastLatencyMs: 0, avgLatencyMs: 0 },
@@ -651,6 +652,7 @@ function aiRefreshDashboard() {
     if (r.ok && d && d.ok) {
       if (d.usage) aiState.usage = d.usage;
       if (Array.isArray(d.approvals)) aiState.approvals = d.approvals;
+      aiState.approvalsLoaded = true; // v185 Q-5: the dashboard payload resolved — counts from here on are real, not the initial []
       if (Array.isArray(d.tasks)) aiState.tasks = d.tasks;
       if (Array.isArray(d.conversations)) aiState.history = d.conversations;
       if (Array.isArray(d.documents)) aiState.docs = d.documents;
@@ -868,20 +870,27 @@ function aiCenterPage() {
   var allowed = aiAllowedAgents();
   var m = aiRealSchoolMetrics();
   var pendApprCount = (aiState.approvals || []).filter(function (a) { return a.status === 'pending'; }).length;
+  // v185 Q-5: until the first dashboard load resolves, the count is
+  // unknown — render "—" in the tab label (and the stat below), never a
+  // false 0. Once loaded the count is ALWAYS shown (even 0, muted) so
+  // the tab bar never shifts width when the count arrives.
+  var apprCountHtml = aiState.approvalsLoaded
+    ? '<span class="ai-tab-count' + (pendApprCount ? '' : ' zero') + '">(' + pendApprCount + ')</span>'
+    : '<span class="ai-tab-count">—</span>';
   var tabs = [
-    ['chat',      '💬 ' + (hi ? 'चैट' : 'Chat')],
-    ['approvals', '🛡️ ' + (hi ? 'अप्रूवल' : 'Approvals') + (pendApprCount ? ' (' + pendApprCount + ')' : '')],
-    ['agents',    '🤖 ' + (hi ? 'एजेंट्स' : 'Agents')],
-    ['settings',  '⚙️ ' + (hi ? 'सेटिंग्स' : 'Settings')]
+    ['chat',      '💬', hi ? 'चैट' : 'Chat', ''],
+    ['approvals', '🛡️', hi ? 'अप्रूवल' : 'Approvals', apprCountHtml],
+    ['agents',    '🤖', hi ? 'एजेंट्स' : 'Agents', ''],
+    ['settings',  '⚙️', hi ? 'सेटिंग्स' : 'Settings', '']
   ];
-  var tabBar = '<div class="tabs mb-12" onclick="aiTabBarClick(event)">' + tabs.map(function (tb) {
-    return '<button type="button" class="tab-btn' + (aiState.tab === tb[0] ? ' on' : '') + '" data-ai-tab="' + tb[0] + '">' + esc(tb[1]) + '</button>';
+  var tabBar = '<div class="tabs ai-tabs mb-12" onclick="aiTabBarClick(event)">' + tabs.map(function (tb) {
+    return '<button type="button" class="tab-btn' + (aiState.tab === tb[0] ? ' on' : '') + '" data-ai-tab="' + tb[0] + '"><span class="ai-tab-ic">' + tb[1] + '</span> ' + esc(tb[2]) + (tb[3] ? ' ' + tb[3] : '') + '</button>';
   }).join('') + '</div>';
 
   var hero = '<div class="ai-hero"><div><span class="ai-badge">✨ ENTERPRISE AI OS • VOICE + TEXT</span><h2>' + (hi ? 'School Saathi AI कमांड सेंटर' : 'School Saathi AI Command Center') + '</h2>' +
     '<p>' + (hi ? 'एक ही जगह से बोलकर (🎤 हिंदी/अंग्रेज़ी) या लिखकर कोई भी स्कूल काम करवाएँ — हर बदलाव आपकी अनुमति से ही लागू होगा।' : 'Speak (🎤 Hindi/English) or type from one place to run any school task — every write action requires your explicit approval.') + '</p></div>' +
     '<div class="toolbar"><button type="button" class="btn ai-gold-btn" onclick="aiToggleVoice(\'aiOmniInput\')">🎤 ' + (hi ? 'बोलकर पूछें' : 'Speak Command') + '</button>' +
-    '<button type="button" class="btn ghost" style="color:#fff;border-color:rgba(255,255,255,.35)" onclick="aiSetTab(\'chat\')">💬 ' + (hi ? 'चैट खोलें' : 'Open Chat') + '</button></div></div>';
+    '<button type="button" class="btn ghost btn-hero" onclick="aiSetTab(\'chat\')">💬 ' + (hi ? 'चैट खोलें' : 'Open Chat') + '</button></div></div>';
 
   var content = '';
   if (aiState.tab === 'chat') {
@@ -916,7 +925,7 @@ function aiCenterPage() {
       '<div class="stat"><div class="ic blue">🎒</div><div><div class="lbl">' + (hi ? 'नामांकित छात्र' : 'Enrolled Students') + '</div><div class="val">' + m.students + '</div></div></div>' +
       '<div class="stat"><div class="ic green">💰</div><div><div class="lbl">' + (hi ? 'कुल फीस वसूली' : 'Fees Collected') + '</div><div class="val">' + (typeof inr === 'function' ? inr(m.collected) : '₹' + m.collected) + '</div></div></div>' +
       '<div class="stat"><div class="ic orange">⏳</div><div><div class="lbl">' + (hi ? 'बकाया फीस' : 'Pending Dues') + '</div><div class="val">' + (typeof inr === 'function' ? inr(m.pending) : '₹' + m.pending) + '</div></div></div>' +
-      '<div class="stat" style="cursor:pointer" onclick="aiSetTab(\'approvals\')"><div class="ic blue">🛡️</div><div><div class="lbl">' + (hi ? 'पेंडिंग अप्रूवल' : 'Pending Approvals') + '</div><div class="val">' + pendApprCount + '</div></div></div>' +
+      '<div class="stat pointer" onclick="aiSetTab(\'approvals\')"><div class="ic blue">🛡️</div><div><div class="lbl">' + (hi ? 'पेंडिंग अप्रूवल' : 'Pending Approvals') + '</div><div class="val">' + (aiState.approvalsLoaded ? pendApprCount : '—') + '</div></div></div>' +
     '</div>';
 
     // Insights (old Insights tab) are now summary cards on the main Chat view.
@@ -930,7 +939,7 @@ function aiCenterPage() {
       '<div class="stat"><div class="ic blue">📢</div><div><div class="lbl">' + (hi ? 'सक्रिय नोटिस' : 'Active Notices') + '</div><div class="val">' + m.notices + '</div></div></div>' +
     '</div>';
 
-    var agentOpts = '<option value="auto"' + (aiState.agent === 'auto' ? ' selected' : '') + '>' + (hi ? '✨ ऑटो-रूट (सही एजेंट अपने-आप चुनें)' : '✨ Auto-Route (Orchestrator)') + '</option>' +
+    var agentOpts = '<option value="auto"' + (aiState.agent === 'auto' ? ' selected' : '') + '>' + (hi ? '✨ ऑटो-रूट' : '✨ Auto-Route') + '</option>' +
       allowed.map(function (a) {
         return '<option value="' + a.id + '"' + (aiState.agent === a.id ? ' selected' : '') + '>' + a.ic + ' ' + esc(hi ? a.hi : a.en) + '</option>';
       }).join('');
@@ -954,8 +963,12 @@ function aiCenterPage() {
           return '<div class="ai-msg ' + (isU ? 'user' : 'bot') + '"><div class="ai-msg-meta">' + (isU ? (hi ? 'आप' : 'You') : ('🤖 ' + esc(ms.agent || 'AI'))) + '</div><div class="ai-msg-body">' + aiRenderSafeMd(ms.content) + relog + apprCard + toolLine + actions + '</div></div>';
         }).join('')
       : '<div class="empty">' + (hi ? '🎤 माइक दबाकर बोलें या नीचे लिखें — जैसे "आज की रिपोर्ट दो" या "शीतकालीन अवकाश का नोटिस लिखो"। छात्रों का आधार/फ़ोन अपने-आप सुरक्षित रहता है।' : 'Tap 🎤 Speak or type below — e.g. "Give today\'s school briefing" or "Draft a winter holiday notice in Hindi and English". Student PII is automatically redacted.') + '</div>';
+    var selAgent = aiState.agent === 'auto' ? null : allowed.filter(function (a) { return a.id === aiState.agent; })[0];
+    var selTitle = aiState.agent === 'auto'
+      ? (hi ? '✨ ऑटो-रूट (सही एजेंट अपने-आप चुनें)' : '✨ Auto-Route (Orchestrator)')
+      : (selAgent ? selAgent.ic + ' ' + (hi ? selAgent.hi : selAgent.en) : '');
     var chatCard = '<div class="card"><div class="head-row"><h3>💬 ' + (hi ? 'AI चैट (वॉइस + टेक्स्ट)' : 'AI Chat (Voice + Text)') + '</h3>' +
-      '<div class="toolbar"><select aria-label="Select AI Agent" onchange="aiState.agent=this.value" style="flex:1 1 140px;min-width:0;max-width:210px">' + agentOpts + '</select>' +
+      '<div class="toolbar"><select class="ai-agent-select" aria-label="Select AI Agent" title="' + esc(selTitle) + '" onchange="aiState.agent=this.value">' + agentOpts + '</select>' +
       '<button type="button" class="btn ghost sm" onclick="aiToggleAutoSpeak()">' + (aiState.autoSpeak ? '🔊 ON' : '🔇 OFF') + '</button>' +
       (aiState.messages.length ? '<button type="button" class="btn ghost sm" onclick="aiNewChat()">+ ' + (hi ? 'नई चैट' : 'New Chat') + '</button>' : '') +
       '</div></div>' +
@@ -1010,12 +1023,20 @@ function aiCenterPage() {
     // Settings: Usage (+ model / key / latency, v182 defect #10), Automation
     // Permissions (Phase 3: Ask / Always Allow / Not Allow + kill switch),
     // and Knowledge Base (old Knowledge tab).
+    // v185 Q-4: the 4 headline figures as a 2×2 mini-stat grid reusing the
+    // dashboard .stat language (small label + large tabular value) instead
+    // of .kv rows — the 116px label column wrapped the long labels into
+    // 2–3 ragged lines. Labels shortened ("Cost (USD)", "Last reply").
+    // Dark mode comes free with .stat. The remaining rows stay .kv.
+    var usageGrid = '<div class="ai-usage-grid">' +
+      '<div class="stat ai-mini-stat"><div><div class="lbl">' + (hi ? 'मासिक उपयोग' : 'Monthly Requests') + '</div><div class="val">' + aiState.usage.monthCount + ' / ' + aiState.usage.cap + '</div></div></div>' +
+      '<div class="stat ai-mini-stat"><div><div class="lbl">' + (hi ? 'लागत (USD)' : 'Cost (USD)') + '</div><div class="val">$' + Number(aiState.usage.estCostUsd || 0).toFixed(4) + '</div></div></div>' +
+      '<div class="stat ai-mini-stat"><div><div class="lbl">' + (hi ? 'AI मॉडल' : 'Model') + '</div><div class="val">' + esc(aiState.usage.model || '—') + '</div></div></div>' +
+      '<div class="stat ai-mini-stat"><div><div class="lbl">' + (hi ? 'पिछला जवाब' : 'Last reply') + '</div><div class="val">' + (aiState.usage.lastLatencyMs ? Math.round(aiState.usage.lastLatencyMs) + ' ms' : '—') + '</div></div></div>' +
+    '</div>';
     var usageCard = '<div class="card"><div class="head-row"><h3>⚙️ ' + (hi ? 'AI यूज़ेज और सुरक्षा सेटिंग्स' : 'AI Usage & Security Settings') + '</h3><button type="button" class="btn ghost sm" onclick="aiRefreshDashboard()">↻ ' + (hi ? 'रिफ्रेश' : 'Refresh') + '</button></div>' +
-      '<div class="kv"><b>' + (hi ? 'मासिक उपयोग' : 'Monthly Requests') + '</b><span>' + aiState.usage.monthCount + ' / ' + aiState.usage.cap + '</span></div>' +
-      '<div class="kv"><b>' + (hi ? 'अनुमानित लागत (USD)' : 'Estimated Cost (USD)') + '</b><span>$' + Number(aiState.usage.estCostUsd || 0).toFixed(4) + '</span></div>' +
-      '<div class="kv"><b>' + (hi ? 'AI मॉडल' : 'AI Model') + '</b><span>' + esc(aiState.usage.model || '—') + '</span></div>' +
+      usageGrid +
       '<div class="kv"><b>' + (hi ? 'AI कुंजी स्थिति' : 'AI Key Status') + '</b><span><span class="badge ' + (aiState.usage.keyConfigured ? 'green' : 'red') + '">' + (aiState.usage.keyConfigured ? (hi ? 'सेट है' : 'Configured') : (hi ? 'सेट नहीं है' : 'Not configured')) + '</span></span></div>' +
-      '<div class="kv"><b>' + (hi ? 'पिछला जवाब समय' : 'Last Reply Latency') + '</b><span>' + (aiState.usage.lastLatencyMs ? Math.round(aiState.usage.lastLatencyMs) + ' ms' : '—') + '</span></div>' +
       '<div class="kv"><b>' + (hi ? 'औसत जवाब समय (माह)' : 'Avg Reply Latency (Month)') + '</b><span>' + (aiState.usage.avgLatencyMs ? Math.round(aiState.usage.avgLatencyMs) + ' ms' : '—') + '</span></div>' +
       '<div class="kv"><b>' + (hi ? 'वॉइस इनपुट भाषा' : 'Voice Input Language') + '</b><span>' + (aiGetVoiceLang() === 'hi-IN' ? '🇮🇳 Hindi (hi-IN)' : '🇬🇧 English (en-IN)') + '</span></div>' +
       '<div class="kv"><b>' + (hi ? 'PII सुरक्षा (Redaction)' : 'PII Redaction') + '</b><span><span class="badge green">' + (hi ? 'सक्रिय (आधार/फ़ोन सुरक्षित)' : 'Active (Aadhaar/Phone stripped)') + '</span></span></div>' +

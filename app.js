@@ -35,7 +35,7 @@
 'use strict';
 
 /* ================= constants ================= */
-var APP_VERSION = 184;
+var APP_VERSION = 185;
 var DB_KEY = 'schoolSaathiDBv1';
 var SESSION_KEY = 'schoolSaathiSession';
 var SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // Phase 1 (CR-1/H-1): absolute max age of a local session — 30 days from the interactive login.
@@ -738,38 +738,100 @@ function sbSetStatus(st, detail) {
   } catch (e2) {}
 }
 function sbOfflineChipRefresh() {
-  // B7 (M-26): the offline/pending chip in the topbar — the app's only
+  // v185 Q-7: the offline/pending chip in the topbar — the app's only
   // always-visible connectivity indicator (the status line lives on the
-  // login screen / Settings only). Driven by sbIsOnline() + the outbox
-  // count, for a server-linked school only: a local-only school has no
-  // server to sync to, and cloud student/teacher slices have no outbox.
-  // The node is created once from app.js (no index.html change) and
-  // only its text/visibility changes afterwards. Inline styles only —
-  // styles.css is untouched.
+  // login screen / Settings only). Now a real <button> with the
+  // .sync-chip class (styles.css) instead of inline cssText, with
+  // plain-language text and a tap action (Settings → Sync details).
+  // Amber while changes wait to upload, green "✓ Backed up" when the
+  // outbox is empty and the last cycle synced, red when the last cycle
+  // failed under THIS build. Hidden for local-only schools /
+  // non-school roles / no session (as before), and hidden when no sync
+  // has ever run — claiming "Backed up" with no status record would
+  // repeat the v47 mistake. The outbox is only READ here — this UI
+  // never flushes, deletes or modifies any outbox row.
   try {
     if (typeof document === 'undefined' || !document.querySelector) return;
     var bar = document.querySelector('.topbar');
     if (!bar) return;
     var chip = document.getElementById('offlineChip');
-    var show = false, txt = '';
+    var show = false, txt = '', cls = 'sync-chip';
     if (state && state.user && state.user.role === 'school' && state.sb && state.sb.uid) {
       var left = 0;
       try { left = sbOutboxLoad(state.sb.uid).length; } catch (e) {}
-      if (!sbIsOnline()) { show = true; txt = t('sbStatusPendingSync'); }
-      else if (left > 0) { show = true; txt = t('sbSyncPendingUploads') + ': ' + left; }
+      var st = null;
+      try { st = sbLoadStatus(); } catch (e2) {}
+      var failed = !!(st && st.state === 'failed' && st.v === APP_VERSION);
+      if (failed) { show = true; txt = t('sbSyncChipFailed'); cls = 'sync-chip fail'; }
+      else if (left > 0 && !sbIsOnline()) { show = true; txt = t('sbSyncChipOffline').replace('{n}', String(left)); }
+      else if (left > 0) { show = true; txt = t('sbSyncChipPending').replace('{n}', String(left)); }
+      else if (st && st.state === 'synced') { show = true; txt = t('sbSyncChipBackedUp'); cls = 'sync-chip ok'; }
+      else if (st && (st.state === 'syncing' || st.state === 'uploading' || st.state === 'pending')) { show = true; txt = t('sbSyncChipSyncing'); }
     }
     if (!show) { if (chip) chip.classList.add('hidden'); return; }
     if (!chip) {
-      chip = document.createElement('span');
+      chip = document.createElement('button');
+      chip.type = 'button';
       chip.id = 'offlineChip';
-      chip.style.cssText = 'font-size:12px;padding:4px 10px;border-radius:999px;background:#FEF3C7;color:#92400E;border:1px solid #FCD34D;white-space:nowrap';
+      chip.className = 'sync-chip';
+      chip.setAttribute('aria-label', 'Sync details');
+      chip.onclick = function () { sbOpenSyncDetails(); };
       var sp = bar.querySelector('.spacer');
       if (sp && sp.parentNode && sp.parentNode.insertBefore) sp.parentNode.insertBefore(chip, sp.nextSibling);
       else if (bar.appendChild) bar.appendChild(chip);
     }
+    chip.className = cls;
     chip.textContent = txt;
+    chip.title = txt;
     chip.classList.remove('hidden');
   } catch (e2) {}
+}
+function sbOpenSyncDetails() {
+  // v185 Q-7: the sync chip's tap target — Settings → Sync details.
+  try {
+    if (typeof go === 'function') go('settings');
+    else if (typeof state !== 'undefined' && state) { state.view = 'settings'; if (typeof renderPage === 'function') renderPage(); }
+    setTimeout(function () {
+      try {
+        var el = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('sbSyncDetails') : null;
+        if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView();
+      } catch (e) {}
+    }, 80);
+  } catch (e2) {}
+}
+function sbSyncNow(btn) {
+  // v185 Q-7: manual "Sync now" in Settings → Sync details. Triggers
+  // ONE existing sync cycle (sbSyncCycle) and shows its result in the
+  // details section + a toast. No new sync engine, no data-logic
+  // change: the cycle does exactly what a background cycle does.
+  try {
+    if (btn) btn.disabled = true;
+    var done = function (r) {
+      try {
+        var msg = '';
+        if (!r) msg = t('sbSyncFailed');
+        else if (r.done) {
+          var left = 0;
+          try { left = sbOutboxLoad(state.sb.uid).length; } catch (e) {}
+          msg = left ? t('sbSyncStillWaiting').replace('{n}', String(left)) : t('sbSyncDone');
+        } else if (r.reason === 'offline') msg = t('sbSyncOffline');
+        else if (r.reason === 'no-session' || r.reason === 'no-token') msg = t('sbStatusSessionExpired');
+        else msg = t('sbSyncFailed');
+        var el = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('sbSyncNowResult') : null;
+        if (el) el.textContent = msg;
+        if (typeof toast === 'function') toast(msg);
+      } catch (e2) {}
+      try { if (btn) btn.disabled = false; } catch (e3) {}
+      try { sbSyncDetailsRefresh(); } catch (e4) {}
+    };
+    var p = null;
+    try { p = sbSyncCycle(state.user, state.sb && state.sb.uid, null); } catch (e5) { p = null; }
+    if (p && typeof p.then === 'function') p.then(done, function () { done({ done: false, reason: 'error' }); });
+    else done({ done: false, reason: 'error' });
+  } catch (e6) {
+    try { if (btn) btn.disabled = false; } catch (e7) {}
+  }
+  return false;
 }
 function sbLoadStatus() {
   try { var r = vaultDecode(localStorage.getItem(SB_STATUS_KEY)); return r ? JSON.parse(r) : null; } catch (e) { return null; }
@@ -850,7 +912,7 @@ function sbSyncDetailsHtml() {
   var out = uid ? sbOutboxLoad(uid) : [];
   var lc = d.lastCycle || null, lf = d.lastFlush || null;
   var h = '<div class="muted mt-8">' + esc(t('sbSyncDetailsTitle')) + '</div>';
-  h += '<div style="font-size:13px;line-height:1.7;margin-top:4px">';
+  h += '<div class="sync-lines mt-4">';
   h += '<div>' + esc(t('sbSyncPendingUploads')) + ': <b>' + out.length + '</b></div>';
   if (lc) {
     h += '<div>' + esc(t('sbSyncLastCycle')) + ': ' + esc(lc.result || '') + ' · ' + esc(lc.ms == null ? '' : (lc.ms / 1000).toFixed(1) + 's') + (lc.at ? ' · ' + esc(sbAtLabel(lc.at)) : '') + (lc.calls != null ? ' · ' + esc(String(lc.calls)) + ' ' + esc(t('sbSyncCalls')) : '') + '</div>';
@@ -886,6 +948,9 @@ function sbSyncDetailsHtml() {
     h += '<div>Local holidays: ' + esc(((typeof db !== 'undefined' && db && db.holidays) || []).map(function (hh) { return hh.id; }).join(', ') || '—') + '</div>';
     h += '<div>Online: ' + (sbIsOnline() ? 'yes' : 'no') + ' · Session: ' + ((state && state.sb && state.sb.uid) ? 'yes' : 'no') + ' · School mapped: ' + ((state && state.user && state.user.uid && (sbServerSchoolMap()[state.user.uid])) ? 'yes' : 'no') + '</div>';
   } catch (eD) {}
+  // v185 Q-7: manual "Sync now" — one existing sync cycle, result shown
+  // beside the button (and as a toast). No new sync engine.
+  h += '<div class="toolbar mt-8"><button type="button" class="btn ghost sm" onclick="sbSyncNow(this)">↻ ' + esc(t('sbSyncNow')) + '</button><span class="muted" id="sbSyncNowResult"></span></div>';
   h += '</div>';
   return h;
 }
@@ -928,7 +993,7 @@ function sbSyncConflictRowHtml(row) {
   if (!row || typeof row !== 'object') return '<div class="muted">—</div>';
   var keys = Object.keys(row).filter(function (k) { return !SB_CONFLICT_HIDE_KEYS[k]; });
   if (!keys.length) return '<div class="muted">—</div>';
-  var h = '<div style="font-size:13px;line-height:1.7">';
+  var h = '<div class="sync-lines">';
   keys.slice(0, 10).forEach(function (k) {
     // v150 (security): a credential field is never printed — the label
     // stays so the admin sees the field exists on both sides, but the
@@ -1158,7 +1223,7 @@ function superAdminDashboard() {
     '<div class="tile yellow"><div class="n">' + (tot.statsReady ? tot.teachers : '—') + '</div><div class="l">' + t('saTotalTeachers') + '</div></div>' +
     '<div class="tile purple"><div class="n">' + (tot.statsReady ? tot.staff : '—') + '</div><div class="l">' + t('saTotalStaff') + '</div></div>' +
     '</div>' +
-    '<div class="card" style="margin-top:16px"><p class="card-sub">' + t('saReadOnly') + (tot.statsReady ? '' : ' ' + t('saStatsPending')) + '</p>' +
+    '<div class="card mt-16"><p class="card-sub">' + t('saReadOnly') + (tot.statsReady ? '' : ' ' + t('saStatsPending')) + '</p>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" onclick="go(\'schools\')">' + esc(t('schools')) + '</button></div></div>';
 }
 function schoolsPage() {
@@ -1516,6 +1581,21 @@ function doResetPassword(e) {
   return false;
 }
 function sbBoot() {
+  // v185 Q-8: landing.html "Create a school account" links to
+  // index.html#signup — open the signup form on load. Only when no
+  // session is active (a logged-in user opening the link stays in the
+  // app). The hash is cleared so a later refresh does not re-open
+  // signup after login. A fragment is never sent to the server and
+  // never enters a cache key — the SW fetch handler (sw.js) keys
+  // navigations on the fragment-less request URL, so #signup cannot
+  // break the SW navigation cache or serve a different document.
+  try {
+    var h8 = (typeof location !== 'undefined' && location.hash) || '';
+    if (h8 === '#signup' || h8.indexOf('#signup') === 0) {
+      try { history.replaceState(null, '', location.pathname); } catch (e8) {}
+      if (!state.user) { showView('login'); switchAuth('signup'); }
+    }
+  } catch (e8b) {}
   // Password-reset / email-confirm links land back here with a hash.
   try {
     var h = (typeof location !== 'undefined' && location.hash) || '';
@@ -7836,7 +7916,9 @@ function applyTheme(mode) {
       document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     }
     var btn = $('themeBtn');
-    if (btn) btn.textContent = dark ? 'Light' : 'Dark';
+    // v185 Q-6: icon-only theme button — 🌙 in light mode, ☀️ in dark
+    // mode (the text "Dark"/"Light" cost topbar width on phones).
+    if (btn) { btn.textContent = dark ? '☀️' : '🌙'; btn.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode'); }
   } catch (e) {}
   return dark ? 'dark' : 'light';
 }
@@ -8832,7 +8914,7 @@ function activityLogPage() {
   var shown = rows.slice(0, limit);
   var trs = shown.map(function (a) {
     var when = (a.ts || '').replace('T', ' ').slice(0, 19);
-    return '<tr><td style="white-space:nowrap">' + esc(when) + '</td><td><b>' + esc(a.action) + '</b></td><td>' + esc(a.details || '') + '</td><td>' + esc(a.actor || '') + '</td></tr>';
+    return '<tr><td class="nowrap">' + esc(when) + '</td><td><b>' + esc(a.action) + '</b></td><td>' + esc(a.details || '') + '</td><td>' + esc(a.actor || '') + '</td></tr>';
   }).join('');
   return '<div class="page-head"><div><h2>' + t('activityLog') + '</h2><p>' + t('actLogSub') + '</p></div>' +
     '<div class="toolbar"><button class="btn ghost" onclick="go(\'dashboard\')">\u2190 ' + t('dashboard') + '</button></div></div>' +
@@ -9355,7 +9437,7 @@ function settingsPage() {
     ? '<div class="notice mb-12"><div class="head-row"><div><b>' + t('schoolCodeLbl') + ': <code style="font-size:16px;letter-spacing:1px">' + esc(p.schoolCode) + '</code></b><span>' + t('schoolCodeHint') + '</span></div><div class="toolbar"><button type="button" class="btn ghost sm" onclick="copySchoolCode()">' + t('copyCodeBtn') + '</button><button type="button" class="btn ghost sm" onclick="copySchoolLoginLink()">🔗 Link</button></div></div></div>'
     : '';
   return '<div class="page-head"><div><h2>' + t('settings') + '</h2><p>' + t('subSettingsS') + '</p></div></div>' +
-  '<div class="card" style="max-width:680px"><h3>' + esc(p.name) + '</h3><p class="card-sub">' + t('settingsSub') + '</p>' + schoolCodeBox +
+  '<div class="card maxw-680"><h3>' + esc(p.name) + '</h3><p class="card-sub">' + t('settingsSub') + '</p>' + schoolCodeBox +
   '<form onsubmit="return saveSettings(event)"><div class="form-grid">' +
   '<div><label>' + t('fSchoolName') + '</label><input id="fPfName" value="' + esc(p.name) + '"></div>' +
   '<div><label>' + t('fCity') + '</label><input id="fPfCity" value="' + esc(p.city) + '"></div>' +
@@ -9378,7 +9460,7 @@ function settingsPage() {
   '<button type="button" class="btn danger" onclick="removeSchoolData()">' + t('removeDeviceData') + '</button>' +
   '<button type="button" class="btn danger" onclick="deleteAccount()">' + t('delAccount') + '</button></div></div>' +
   '<div class="card maxw-680 mt-16"><h3>' + t('sbTitle') + '</h3><p class="card-sub" id="sbStatusLine">' + sbStatusText() + '</p><div id="sbSyncDetails">' + sbSyncDetailsHtml() + '</div><div id="sbSyncConflicts">' + sbSyncConflictsHtml() + '</div><div class="actions toolbar-start"><button type="button" class="btn" onclick="sbRetryMigration(this)">' + t('sbBackupNow') + '</button><button type="button" class="btn ghost" onclick="sbRetryDownload(this)">' + t('sbDownloadNow') + '</button>' + (state.user && state.user.role === 'school' && !state.user.sbUid ? '<button type="button" class="btn ghost" onclick="openLinkServerModal()">' + t('sbLinkServer') + '</button>' : '') + (sbSessionExpired ? '<button type="button" class="btn ghost" onclick="logout()">' + t('authLogin') + '</button>' : '') + '</div></div>' +
-  '<div class="card maxw-680 mt-16"><h3>' + t('fullBackup') + '</h3><p class="card-sub">' + t('fullBackupSub') + '</p><div class="actions toolbar-start"><button type="button" class="btn" onclick="exportFullBackup()">' + t('backupExport') + '</button><label class="btn ghost pointer">' + t('backupImport') + '<input type="file" accept="application/json,.json" style="display:none" onchange="onBackupFileChosen(this)"></label></div></div>' +
+  '<div class="card maxw-680 mt-16"><h3>' + t('fullBackup') + '</h3><p class="card-sub">' + t('fullBackupSub') + '</p><div class="actions toolbar-start"><button type="button" class="btn" onclick="exportFullBackup()">' + t('backupExport') + '</button><label class="btn ghost pointer">' + t('backupImport') + '<input type="file" accept="application/json,.json" class="hidden" onchange="onBackupFileChosen(this)"></label></div></div>' +
   (typeof sbDisplayPrefsCard === 'function' ? sbDisplayPrefsCard() : '') +
   '<div class="card maxw-680 mt-16"><h3>' + t('raiseSupport') + '</h3><p class="card-sub">' + t('contactSub') + '</p><div class="actions toolbar-start"><button type="button" class="btn" onclick="openSupportForm()">' + t('raiseSupport') + '</button></div></div>' +
   '<div class="card maxw-680 mt-16"><h3>' + t('legalTitle') + '</h3><p class="card-sub"><a href="privacy-policy.html" target="_blank" rel="noopener">' + t('privacyPolicy') + '</a> · <a href="terms-of-service.html" target="_blank" rel="noopener">' + t('termsOfService') + '</a></p></div>';
