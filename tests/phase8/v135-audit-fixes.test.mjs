@@ -184,7 +184,7 @@ describe('Super Admin link check is server-side and fails closed', () => {
   it('the link flow maps every verdict: admin refuses, unknown holds with an error', () => {
     assert.match(APP, /if \(v === 'admin'\) return \{ done: false, reason: 'super-admin' \};/);
     assert.match(APP, /if \(v === 'unknown'\) \{ sbSetStatus\('not-linked', 'check-failed'\); return \{ done: false, reason: 'check-failed' \}; \}/);
-    assert.match(APP, /else if \(r\.reason === 'check-failed'\) toast\(t\('sbLinkFailed'\)\);/);
+    assert.match(APP, /else if \(r\.reason === 'check-failed'\) toast\(t\('sbLinkFailed'\), 'err'\);/); // v187 B-1: error toasts carry the 'err' kind
   });
 });
 

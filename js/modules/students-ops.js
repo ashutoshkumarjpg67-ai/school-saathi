@@ -213,7 +213,7 @@ function importPreviewHTML() {
 function openImportModal() {
   openModal('<h3>' + t('impTitle') + '</h3>' +
     '<p class="muted">' + t('impTemplateSub') + '</p>' +
-    '<div class="toolbar" style="margin:12px 0"><button class="btn ghost sm" onclick="downloadImportTemplate()">⬇ ' + t('impTemplate') + '</button>' +
+    '<div class="toolbar" style="margin:12px 0"><button class="btn ghost sm" onclick="downloadImportTemplate()">' + icon('download') + ' ' + t('impTemplate') + '</button>' +
     '<input type="file" id="impFile" accept=".csv,text/csv" onchange="onImportFile(this)" style="flex:1;min-width:180px"></div>' +
     '<div id="impPreviewWrap">' + (importState.rows ? importPreviewHTML() : '') + '</div>' +
     '<div class="actions"><button type="button" class="btn ghost" onclick="closeModal()">' + t('closeW') + '</button></div>', true);
@@ -398,8 +398,20 @@ function closeModal() {
 }
 function isModalOpen() { return modalOpen; }
 function onModalKeydown(e) {
-  if (!modalOpen || !e) return;
+  if (!e) return;
   var k = e.key || '';
+  // v187 Batch 3 (mobile nav polish): Escape also closes the mobile
+  // drawer when no modal is open — the drawer is the only other overlay
+  // the key could mean. Guarded: no sidebar node, no-op (harness).
+  if (!modalOpen) {
+    if (k === 'Escape' || k === 'Esc') {
+      try {
+        var sb = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('sidebar') : null;
+        if (sb && sb.classList && typeof sb.classList.contains === 'function' && sb.classList.contains('open') && typeof toggleSidebar === 'function') toggleSidebar(false);
+      } catch (e9) {}
+    }
+    return;
+  }
   if (k === 'Escape' || k === 'Esc') {
     if (typeof e.preventDefault === 'function') { try { e.preventDefault(); } catch (e2) {} }
     closeModal();
@@ -688,17 +700,17 @@ function studentProfilePage(id) {
   var toolbar = state.role === 'school'
     ? '<div class="toolbar"><button class="btn ghost" onclick="backFromProfile()">← ' + t('backDir') + '</button>' +
     '<button class="btn" onclick="studentForm(\'' + s.id + '\')">' + t('editStudent') + '</button>' +
-    '<button class="btn ghost" onclick="printIdCard(\'' + s.id + '\')">🪪 ' + t('actIdCard') + '</button>' +
+    '<button class="btn ghost" onclick="printIdCard(\'' + s.id + '\')">' + icon('idcard') + ' ' + t('actIdCard') + '</button>' +
     '<button class="btn ghost" onclick="openCertModal(\'' + s.id + '\')">📜 TC / Certificate</button>' + waChatBtn(s.id) +
-    ((stt === 'Active' || stt === 'Inactive') ? '<button class="btn ghost" onclick="promoteSingle(\'' + s.id + '\')">⬆️ ' + t('promoSingle') + '</button>' : '') + '</div>'
+    ((stt === 'Active' || stt === 'Inactive') ? '<button class="btn ghost" onclick="promoteSingle(\'' + s.id + '\')">' + icon('arrowup') + ' ' + t('promoSingle') + '</button>' : '') + '</div>'
     : state.role === 'principal'
     ? '<div class="toolbar"><button class="btn ghost" onclick="backFromProfile()">← ' + t('backDir') + '</button>' +
-    '<button class="btn ghost" onclick="printIdCard(\'' + s.id + '\')">🪪 ' + t('actIdCard') + '</button>' +
+    '<button class="btn ghost" onclick="printIdCard(\'' + s.id + '\')">' + icon('idcard') + ' ' + t('actIdCard') + '</button>' +
     '<button class="btn ghost" onclick="openCertModal(\'' + s.id + '\')">📜 TC / Certificate</button></div>'
     : state.role === 'teacher'
     ? '<div class="toolbar"><button class="btn ghost" onclick="backFromProfile()">← ' + t('backDir') + '</button>' +
-    '<button class="btn ghost" onclick="printIdCard(\'' + s.id + '\')">🪪 ' + t('actIdCard') + '</button>' + waChatBtn(s.id) + '</div>'
-    : '<div class="toolbar"><button class="btn ghost" onclick="backFromProfile()">← ' + t('backDir') + '</button><button class="btn ghost" onclick="printIdCard(\'' + s.id + '\')">🪪 ' + t('actIdCard') + '</button></div>';
+    '<button class="btn ghost" onclick="printIdCard(\'' + s.id + '\')">' + icon('idcard') + ' ' + t('actIdCard') + '</button>' + waChatBtn(s.id) + '</div>'
+    : '<div class="toolbar"><button class="btn ghost" onclick="backFromProfile()">← ' + t('backDir') + '</button><button class="btn ghost" onclick="printIdCard(\'' + s.id + '\')">' + icon('idcard') + ' ' + t('actIdCard') + '</button></div>';
   return '<div class="page-head"><div class="prof-head">' + avatarHTML(s.photo, s.name, 'big-avatar') + '<div><h2>' + esc(s.name) + '</h2><p>' + esc(s.cls) + ' • ' + t('thAdmNo') + ' ' + esc(s.admissionNo || '—') + ' • ' + t('thEnr') + ' ' + esc(s.enr || '—') + ' • <span class="badge ' + badgeCls + '">' + stt + '</span></p></div></div>' +
     toolbar + '</div>' +
     tabBar + '<div class="mt-16">' + profileTabBody(s, state.profileTab || 'overview') + '</div>';
@@ -751,7 +763,7 @@ function profileTabBody(s, tab) {
     var frs = sum.recs.map(function (r) {
       return '<tr><td>' + r.month + '</td><td>' + esc(feeTypeLabel(feeTypeOf(r))) + '</td><td>' + inr(r.amount) + '</td><td>' + esc(r.date) + '</td><td><span class="badge ' + (r.status === 'Collected' ? 'green' : 'orange') + '">' + r.status + '</span></td><td>' + receiptCellForRecord(r) + '</td></tr>';
     }).join('');
-    return '<div class="stats">' + statCard('🧾', 'blue', t('totalBilled'), sum.billed, '', 'up', { prefix: '₹' }) + statCard('✅', 'green', t('totalPaid'), sum.paid, '', 'up', { prefix: '₹' }) + statCard('⏰', 'red', t('totalPending'), sum.pend, '', 'down', { prefix: '₹' }) + '</div>' +
+    return '<div class="stats">' + statCard('receipt', 'blue', t('totalBilled'), sum.billed, '', 'up', { prefix: '₹' }) + statCard('check', 'green', t('totalPaid'), sum.paid, '', 'up', { prefix: '₹' }) + statCard('clock', 'red', t('totalPending'), sum.pend, '', 'down', { prefix: '₹' }) + '</div>' +
       '<div class="card"><h3>' + t('feeByType') + '</h3>' + (btRows || '<p class="muted">' + t('tNoFeeRecs') + '</p>') + '</div>' +
       '<div class="card mt-16"><h3>' + t('feeRecsH') + '</h3><div class="tbl-wrap fee-hist-tbl"><table><thead><tr><th>' + t('thMonth') + '</th><th>' + t('thType') + '</th><th>' + t('thAmount') + '</th><th>' + t('thDate') + '</th><th>' + t('thStatus') + '</th><th>' + t('thReceipt') + '</th></tr></thead><tbody>' + (frs || '<tr><td colspan="6"><div class="empty">' + t('tNoFeeRecs') + '</div></td></tr>') + '</tbody></table></div>' +
       (state.role !== 'school' ? '' : '<div class="toolbar mt-12"><button class="btn" onclick="viewStudentFees(\'' + s.id + '\')">' + t('openFees') + '</button></div>') + '</div>';
@@ -805,10 +817,10 @@ function profileTabBody(s, tab) {
     }).join('') + '</div>';
   }
   return '<div class="stats">' +
-    statCard('📊', 'blue', t('attPct'), studentAttPct(s), '', 'up', { suffix: '%' }) +
-    statCard('💰', 'green', t('feeSt'), pendAmt, '', pendAmt ? 'down' : 'up', { prefix: '₹' }) +
-    statCard('📝', 'orange', t('latestExam'), lex ? lex.pct : '—', lex ? lex.name : t('tNotEntered'), 'up', lex ? { suffix: '%' } : {}) +
-    statCard('📚', 'red', t('hwPending'), hwPend, '', 'up') +
+    statCard('chart', 'blue', t('attPct'), studentAttPct(s), '', 'up', { suffix: '%' }) +
+    statCard('banknote', 'green', t('feeSt'), pendAmt, '', pendAmt ? 'down' : 'up', { prefix: '₹' }) +
+    statCard('filetext', 'orange', t('latestExam'), lex ? lex.pct : '—', lex ? lex.name : t('tNotEntered'), 'up', lex ? { suffix: '%' } : {}) +
+    statCard('book', 'red', t('hwPending'), hwPend, '', 'up') +
     '</div>' +
     '<div class="card">' + kv(t('fGuardian'), esc(s.guardian || '—')) + kv(t('fPhone'), esc(s.phone || '—')) + kv(t('fAdmNo'), esc(s.admissionNo || '—')) + kv(t('thEnr'), esc(s.enr || '—')) + kv(t('fAdmDate'), esc(s.admissionDate || '—')) + kv(t('fSession'), esc(s.session || '—')) + kv(t('thStatus'), esc(s.status || 'Active')) + '</div>' + pendHtml38;
 }
@@ -1008,8 +1020,8 @@ function waReminderBtn(recordId, studentId) {
   var s = db.students.find(function (x) { return x.id === studentId; });
   if (!s) return '';
   if (!waCanUse(studentId)) return '';
-  if (!waNormalizePhone(s.phone)) return '<button class="btn ghost sm" disabled title="' + esc(t('waNoNumber')) + '">💬 ' + t('waReminderBtn') + '</button>';
-  return '<button class="btn ghost sm" onclick="waFeeReminder(\'' + recordId + '\')">💬 ' + t('waReminderBtn') + '</button>';
+  if (!waNormalizePhone(s.phone)) return '<button class="btn ghost sm" disabled title="' + esc(t('waNoNumber')) + '">' + icon('chat') + ' ' + t('waReminderBtn') + '</button>';
+  return '<button class="btn ghost sm" onclick="waFeeReminder(\'' + recordId + '\')">' + icon('chat') + ' ' + t('waReminderBtn') + '</button>';
 }
 function waChatBtn(studentId) {
   // The profile WhatsApp button. v125: same rule as waReminderBtn —
@@ -1019,8 +1031,8 @@ function waChatBtn(studentId) {
   var s = db.students.find(function (x) { return x.id === studentId; });
   if (!s) return '';
   if (!waCanUse(studentId)) return '';
-  if (!waNormalizePhone(s.phone)) return '<button class="btn ghost" disabled title="' + esc(t('waNoNumber')) + '">💬 ' + t('waChatBtn') + '</button>';
-  return '<button class="btn ghost" onclick="waProfileChat(\'' + studentId + '\')">💬 ' + t('waChatBtn') + '</button>';
+  if (!waNormalizePhone(s.phone)) return '<button class="btn ghost" disabled title="' + esc(t('waNoNumber')) + '">' + icon('chat') + ' ' + t('waChatBtn') + '</button>';
+  return '<button class="btn ghost" onclick="waProfileChat(\'' + studentId + '\')">' + icon('chat') + ' ' + t('waChatBtn') + '</button>';
 }
 function onAttCls148(v) { attClsPicked148 = true; state.attCls = v; renderPage(); } // v148 (bug 8): a picked class sticks — the first-open fallback never overrides it
 function attendancePage() {
@@ -1071,7 +1083,7 @@ function attendancePage() {
       return '<tr><td><button class="linklike" onclick="openStudentProfile(\'' + s.id + '\')">' + esc(s.name) + '</button></td><td>' + s.roll + '</td><td>' + badgeP + '</td><td><span class="muted">—</span></td></tr>';
     }
     var notifyCell = (cur === 'Absent' || cur === 'Late')
-      ? '<button class="btn ghost sm" onclick="waAbsentAlert(\'' + s.id + '\')">💬 ' + t('waNotifyBtn') + '</button>'
+      ? '<button class="btn ghost sm" onclick="waAbsentAlert(\'' + s.id + '\')">' + icon('chat') + ' ' + t('waNotifyBtn') + '</button>'
       : '<span class="muted">—</span>';
     return '<tr><td><button class="linklike" onclick="openStudentProfile(\'' + s.id + '\')">' + esc(s.name) + '</button></td><td>' + s.roll + '</td><td><div class="mark-btns">' +
       ['Present', 'Absent', 'Late'].map(function (m) {
@@ -1142,7 +1154,7 @@ function markAtt(id, m) {
   var attToken98 = state.cloudTeacherToken || state.cloudStaffToken;
   var attFn98 = state.cloudTeacherToken ? sbTeacherMarkAttendance : sbStaffMarkAttendance;
   if (attToken98) {
-    if (!stu || !stu.srvId) { toast(t('tNotSaved')); return; }
+    if (!stu || !stu.srvId) { toast(t('tNotSaved'), 'err'); return; }
     var prev = (db.attendance[key] || {})[id];
     if (!db.attendance[key]) db.attendance[key] = {};
     db.attendance[key][id] = m;
@@ -1151,7 +1163,7 @@ function markAtt(id, m) {
       if (res && res.ok) return;
       if (prev === undefined) delete db.attendance[key][id]; else db.attendance[key][id] = prev;
       if (res && res.error === 'bad_token') { toast(t('tCloudSessionExpired')); logout(); return; }
-      toast(t('tNotSaved'));
+      toast(t('tNotSaved'), 'err');
       renderPage();
     });
     return;
@@ -1239,7 +1251,7 @@ function markAllAtt(m) {
         if (res && res.ok) return;
         if (prevs[s.id] === undefined) delete db.attendance[key][s.id]; else db.attendance[key][s.id] = prevs[s.id];
         if (res && res.error === 'bad_token') { toast(t('tCloudSessionExpired')); logout(); return; }
-        toast(t('tNotSaved'));
+        toast(t('tNotSaved'), 'err');
         renderPage();
       });
     });
@@ -1270,7 +1282,7 @@ function clearAttMark(id) {
   var attToken120 = state.cloudTeacherToken || state.cloudStaffToken;
   var attFn120 = state.cloudTeacherToken ? sbTeacherMarkAttendance : sbStaffMarkAttendance;
   if (attToken120) {
-    if (!stu || !stu.srvId) { toast(t('tNotSaved')); return; }
+    if (!stu || !stu.srvId) { toast(t('tNotSaved'), 'err'); return; }
     var prev120 = db.attendance[key][id];
     delete db.attendance[key][id];
     renderPage();
@@ -1278,7 +1290,7 @@ function clearAttMark(id) {
       if (res && res.ok) { sbLogAuditCloud(attToken120, 'Attendance mark removed', details120, 'Attendance mark removed', 'Class ' + state.attCls, '\u2705', 'blue'); return; }
       db.attendance[key][id] = prev120;
       if (res && res.error === 'bad_token') { toast(t('tCloudSessionExpired')); logout(); return; }
-      toast(t('tNotSaved'));
+      toast(t('tNotSaved'), 'err');
       renderPage();
     });
     return;
@@ -1319,7 +1331,7 @@ function clearAttDay() {
           if (!db.attendance[key]) db.attendance[key] = {};
           if (prev !== undefined) db.attendance[key][sid] = prev;
           if (res && res.error === 'bad_token') { toast(t('tCloudSessionExpired')); logout(); return; }
-          toast(t('tNotSaved'));
+          toast(t('tNotSaved'), 'err');
           renderPage();
         });
       });
@@ -1409,10 +1421,10 @@ function feesPage() {
     }).join('') + '</div>' +
     '<select onchange="state.feeType=this.value;state.feeLimit=120;renderPage()" aria-label="Fee type">' + typeOpts + '</select>' +
     '<input id="feeSearchInput" placeholder="' + t('searchFee') + '" value="' + esc(state.feeSearch) + '" oninput="state.feeSearch=this.value;filterFees(this.value)" class="minw-200">' +
-    '<button class="btn ghost" onclick="printFeeList()">🖨 ' + t('printList') + '</button></div></div>' +
+    '<button class="btn ghost" onclick="printFeeList()">' + icon('printer') + ' ' + t('printList') + '</button></div></div>' +
     '<div class="stats">' +
-    statCard('💰', 'orange', t('feeCollected'), loadingFee ? skVal : ft.collected, '', 'up', { prefix: '₹' }) +
-    statCard('⏰', 'red', t('pendingFee'), loadingFee ? skVal : ft.pending, '', 'down', { prefix: '₹' }) +
+    statCard('banknote', 'orange', t('feeCollected'), loadingFee ? skVal : ft.collected, '', 'up', { prefix: '₹' }) +
+    statCard('clock', 'red', t('pendingFee'), loadingFee ? skVal : ft.pending, '', 'down', { prefix: '₹' }) +
     '</div>' +
     '<div class="card"><h3>' + t('feeByType') + '</h3><p class="card-sub">' + t('feeByTypeSub') + '</p><div class="type-rows">' + (btRows || '<div class="empty">' + t('tNoFeeRecs') + '</div>') + '</div></div>' +
     '<div class="card"><h3>' + t('feeTrend') + '</h3><p class="card-sub">' + feeRangeLabel() + ' (' + t('collectedW') + ' / ' + t('pendingW') + ')</p><div class="chart-box">' + barChartSVG(feeChartData()) + '</div><p class="muted mt-8"><span style="color:' + BLUE + '">■</span> ' + t('collectedW') + ' &nbsp; <span style="color:' + ORANGE + '">■</span> ' + t('pendingW') + '</p></div>' +

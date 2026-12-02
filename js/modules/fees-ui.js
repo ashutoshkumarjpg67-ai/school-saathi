@@ -472,11 +472,11 @@ function studentFeeProfile(sid) {
     '<div class="toolbar"><button class="btn ghost" onclick="backFromFeeProfile()">← ' + t('backFees') + '</button>' +
     ((state.role === 'school' || state.role === 'accountant') ? '<button class="btn green" onclick="openCollectFee(\'' + s.id + '\')">💰 ' + t('collectFeeBtn') + '</button>' : '') + // v92: the fee-profile Collect button is school + accountant only — a principal never sees it
     (state.role === 'school' ? '<button class="btn" onclick="openAddFeeFor(\'' + s.id + '\')">+ ' + t('addFee') + '</button>' : '') + // v92: the Add Fee button is school-only (was visible to every role)
-    '<button class="btn ghost" onclick="printStudentStatement(\'' + s.id + '\')">🖨 ' + t('printStmt') + '</button></div></div>' +
+    '<button class="btn ghost" onclick="printStudentStatement(\'' + s.id + '\')">' + icon('printer') + ' ' + t('printStmt') + '</button></div></div>' +
     '<div class="stats">' +
-    statCard('🧾', 'blue', t('totalBilled'), billed, '', 'up', { prefix: '₹' }) +
-    statCard('✅', 'green', t('totalPaid'), paid, '', 'up', { prefix: '₹' }) +
-    statCard('⏰', 'red', t('totalPending'), pend, '', 'down', { prefix: '₹' }) +
+    statCard('receipt', 'blue', t('totalBilled'), billed, '', 'up', { prefix: '₹' }) +
+    statCard('check', 'green', t('totalPaid'), paid, '', 'up', { prefix: '₹' }) +
+    statCard('clock', 'red', t('totalPending'), pend, '', 'down', { prefix: '₹' }) +
     '</div>' +
     '<div class="card"><h3>' + t('feeByType') + '</h3><p class="card-sub">' + t('feeByTypeSub') + '</p><div class="type-rows">' + (btRows || '<div class="empty">' + t('tNoFeeRecs') + '</div>') + '</div></div>' +
     '<div class="card"><h3>' + t('feeRecsH') + '</h3><p class="card-sub">' + recs.length + ' ' + t('recordsWord') + '</p><div class="tbl-wrap fee-prof-tbl"><table><thead><tr><th>' + t('thMonth') + '</th><th>' + t('thType') + '</th><th>' + t('thAmount') + '</th><th>' + t('thDate') + '</th><th>' + t('thStatus') + '</th><th>' + t('thAction') + '</th></tr></thead><tbody>' + (rows || '<tr><td colspan="6"><div class="empty">' + t('tNoFeeRecs') + '</div></td></tr>') + '</tbody></table></div></div>' +
@@ -546,8 +546,8 @@ function receiptListCard(sid) {
   var rcRows = rcs.map(function (r) {
     return '<tr><td>' + esc(r.receiptNo) + '</td><td>' + esc(r.date) + '</td><td>' + esc(payModeLabel(r.payMode)) + '</td><td>' + inr(r.total) + '</td>' +
       '<td><button class="btn sm" onclick="openSavedReceipt(' + jsAttr(r.receiptNo) + ')">' + t('rcptView') + '</button> ' +
-      '<button class="btn ghost sm" onclick="printReceipt(' + jsAttr(r.receiptNo) + ')">🖨 ' + t('rcptPrint') + '</button> ' +
-      '<button class="btn ghost sm" onclick="waReceiptShare(' + jsAttr(r.receiptNo) + ')">💬 ' + t('waShareReceiptBtn') + '</button></td></tr>';
+      '<button class="btn ghost sm" onclick="printReceipt(' + jsAttr(r.receiptNo) + ')">' + icon('printer') + ' ' + t('rcptPrint') + '</button> ' +
+      '<button class="btn ghost sm" onclick="waReceiptShare(' + jsAttr(r.receiptNo) + ')">' + icon('chat') + ' ' + t('waShareReceiptBtn') + '</button></td></tr>';
   }).join('');
   return '<div class="card"><h3>' + t('rcptReceipts') + '</h3><p class="card-sub">' + rcs.length + ' ' + t('recordsWord') + '</p><div class="tbl-wrap"><table><thead><tr><th>' + t('rcptReceiptNo') + '</th><th>' + t('rcptDate') + '</th><th>' + t('rcptPayMode') + '</th><th>' + t('rcptTotal') + '</th><th>' + t('thAction') + '</th></tr></thead><tbody>' + (rcRows || '<tr><td colspan="5"><div class="empty">' + t('rcptNoReceipts') + '</div></td></tr>') + '</tbody></table></div></div>';
 }
@@ -890,7 +890,7 @@ function openIdCardPreview(ids) {
   openModal('<h3>' + t('idcPreview') + '</h3><p class="muted">' + list.length + ' ' + t('idcReady') + '</p>' +
     '<div class="id-preview">' + list.map(function (s) { return idCardHTML(s); }).join('') + '</div>' +
     '<div class="actions"><button type="button" class="btn ghost" onclick="closeModal()">' + t('cancel') + '</button>' +
-    '<button type="button" class="btn" onclick="printIdCardsNow()">🖨 ' + t('idcPrint') + '</button></div>', true);
+    '<button type="button" class="btn" onclick="printIdCardsNow()">' + icon('printer') + ' ' + t('idcPrint') + '</button></div>', true);
 }
 function printIdCardsNow() {
   if (!pendingIdPrint.length) { closeModal(); return; }
@@ -1216,8 +1216,8 @@ function collectFeePage(sid) {
       return '<div class="page-head"><div><h2>' + t('rcptTitle') + '</h2><p>' + esc(s2.name) + ' • ' + esc(s2.cls) + ' • ' + esc(s2.admissionNo || '') + '</p></div>' +
         '<div class="toolbar"><button class="btn ghost" onclick="backFromReceipt()">← ' + t('backFees') + '</button></div></div>' +
         receiptHTML(rc, s2, false) +
-        '<div class="actions"><button class="btn" onclick="printReceipt(' + jsAttr(rc.receiptNo) + ')">🖨 ' + t('rcptPrint') + '</button>' +
-        '<button class="btn" onclick="waReceiptShare(' + jsAttr(rc.receiptNo) + ')">💬 ' + t('waShareReceiptBtn') + '</button>' +
+        '<div class="actions"><button class="btn" onclick="printReceipt(' + jsAttr(rc.receiptNo) + ')">' + icon('printer') + ' ' + t('rcptPrint') + '</button>' +
+        '<button class="btn" onclick="waReceiptShare(' + jsAttr(rc.receiptNo) + ')">' + icon('chat') + ' ' + t('waShareReceiptBtn') + '</button>' +
         '<button class="btn green" onclick="openCollectFee(\'' + s2.id + '\')">' + t('rcptCollectAgain') + '</button></div>';
     }
     state.savedReceiptId = null;

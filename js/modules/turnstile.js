@@ -298,8 +298,8 @@ function sbDisplayPrefsCard() {
     '<p class="card-sub">' + (hi ? 'आरामदायक रीडिंग के लिए डार्क मोड, हाई कंट्रास्ट और टेक्स्ट साइज़ चुनें।' : 'Customize dark mode, high contrast, and readable text size for this device.') + '</p>' +
     '<div class="pref-row"><div class="pref-lbl"><b>' + (hi ? 'थीम (Theme)' : 'Theme') + '</b><span>' + (hi ? 'लाइट या सुगम डार्क मोड' : 'Switch between Light and Dark mode') + '</span></div>' +
     '<div class="pref-seg">' +
-      '<button type="button" class="' + (!dark ? 'on' : '') + '" onclick="if(localStorage.getItem(\'schoolSaathiTheme\')===\'dark\')toggleTheme();renderApp()">' + (hi ? '☀️ लाइट' : '☀️ Light') + '</button>' +
-      '<button type="button" class="' + (dark ? 'on' : '') + '" onclick="if(localStorage.getItem(\'schoolSaathiTheme\')!==\'dark\')toggleTheme();renderApp()">' + (hi ? '🌙 डार्क' : '🌙 Dark') + '</button>' +
+      '<button type="button" class="' + (!dark ? 'on' : '') + '" onclick="if(localStorage.getItem(\'schoolSaathiTheme\')===\'dark\')toggleTheme();renderApp()">' + (icon('sun') + ' ' + (hi ? 'लाइट' : 'Light')) + '</button>' +
+      '<button type="button" class="' + (dark ? 'on' : '') + '" onclick="if(localStorage.getItem(\'schoolSaathiTheme\')!==\'dark\')toggleTheme();renderApp()">' + (icon('moon') + ' ' + (hi ? 'डार्क' : 'Dark')) + '</button>' +
     '</div></div>' +
     '<div class="pref-row"><div class="pref-lbl"><b>' + (hi ? 'हाई कंट्रास्ट (High Contrast)' : 'High Contrast') + '</b><span>' + (hi ? 'ज्यादा स्पष्ट बॉर्डर और गहरा टेक्स्ट' : 'Sharper borders, deeper text, and clearer focus rings') + '</span></div>' +
     '<div class="pref-seg">' +
