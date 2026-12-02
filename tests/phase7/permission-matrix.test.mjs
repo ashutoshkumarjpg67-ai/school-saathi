@@ -25,13 +25,13 @@ import { createAppContext } from '../harness.mjs';
 // v179: 'ai' (AI Command Center) added for school, teacher, principal,
 // accountant, staff, and parent (role-scoped server-side in _shared/auth.ts).
 const EXPECTED_PERMS = {
-  school: ['dashboard', 'ai', 'students', 'teachers', 'staff', 'classes', 'admissions', 'attendance', 'fees', 'exams', 'homework', 'timetable', 'notices', 'reports', 'activityLog', 'settings'],
-  teacher: ['dashboard', 'ai', 'students', 'attendance', 'exams', 'homework', 'timetable', 'notices'],
-  student: ['dashboard', 'attendance', 'fees', 'results', 'homework', 'timetable', 'notices'],
-  principal: ['dashboard', 'ai', 'students', 'teachers', 'attendance', 'fees', 'exams', 'homework', 'timetable', 'notices', 'reports', 'activityLog'], // v129: the principal may open the read-only Activity Log
+  school: ['dashboard', 'ai', 'students', 'teachers', 'staff', 'classes', 'admissions', 'attendance', 'fees', 'exams', 'onlineTests', 'homework', 'timetable', 'notices', 'reports', 'activityLog', 'settings'],
+  teacher: ['dashboard', 'ai', 'students', 'attendance', 'exams', 'onlineTests', 'homework', 'timetable', 'notices'],
+  student: ['dashboard', 'onlineTests', 'attendance', 'fees', 'results', 'homework', 'timetable', 'notices'],
+  principal: ['dashboard', 'ai', 'students', 'teachers', 'attendance', 'fees', 'exams', 'onlineTests', 'homework', 'timetable', 'notices', 'reports', 'activityLog'], // v129: the principal may open the read-only Activity Log
   accountant: ['dashboard', 'ai', 'fees', 'reports', 'notices'],
   staff: ['dashboard', 'ai', 'attendance', 'homework', 'notices'],
-  parent: ['dashboard', 'ai', 'attendance', 'fees', 'results', 'homework', 'timetable', 'notices'],
+  parent: ['dashboard', 'ai', 'onlineTests', 'attendance', 'fees', 'results', 'homework', 'timetable', 'notices'],
   superadmin: ['dashboard', 'schools', 'notices'],
 };
 

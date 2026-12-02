@@ -939,6 +939,34 @@ html,body,.app,.main{overflow-x:hidden;max-width:100%}
   .topbar .who .avatar{width:34px;height:34px;font-size:13px}
 }
 
+/* v189: Online Tests & Quiz Runner */
+.ot-test-card{margin-bottom:10px}
+.ot-q-list{display:flex;flex-direction:column;gap:10px}
+.ot-q-item{padding:12px 14px;border:1px solid var(--border);border-radius:12px;background:var(--bg-soft)}
+.ot-q-item.ot-ok{border-color:rgba(22,163,74,.45);background:rgba(22,163,74,.06)}
+.ot-q-item.ot-bad{border-color:rgba(220,38,38,.45);background:rgba(220,38,38,.06)}
+.ot-q-opts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;margin-top:8px;font-size:13px;color:var(--text)}
+.ot-bulk-card{border:1.5px dashed var(--gold)}
+.ot-runner-bar{position:sticky;top:62px;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 16px;margin-bottom:14px;border-radius:14px;background:var(--card);border:1.5px solid var(--blue);box-shadow:0 6px 20px rgba(43,45,123,.12)}
+.ot-timer{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:var(--blue-50);color:var(--blue);font-weight:800;font-size:14px;font-variant-numeric:tabular-nums}
+.ot-timer.urgent{background:rgba(220,38,38,.14);color:#DC2626}
+.ot-run-q{margin-bottom:12px}
+.ot-opts-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.ot-tf-row{display:flex;gap:10px;flex-wrap:wrap}
+.ot-opt-card{display:flex;align-items:center;gap:8px;padding:11px 13px;border-radius:11px;border:1.5px solid var(--border);background:var(--bg-soft);cursor:pointer;font-size:14px;transition:border-color .15s,background .15s}
+.ot-opt-card:hover{border-color:var(--blue)}
+.ot-opt-card.on{border-color:var(--blue);background:var(--blue-50);font-weight:700}
+.ot-opt-card input{accent-color:var(--blue);width:16px;height:16px;flex:none}
+.ot-fill-inp{width:100%;max-width:420px}
+[data-theme="dark"] .ot-q-item,[data-theme="dark"] .ot-opt-card{background:#161F30;border-color:var(--border-2)}
+[data-theme="dark"] .ot-opt-card.on{background:rgba(99,102,241,.2);border-color:#818CF8}
+[data-theme="dark"] .ot-timer{background:rgba(99,102,241,.2);color:#C7D2FE}
+@media (max-width:680px){
+  .ot-opts-grid,.ot-q-opts{grid-template-columns:1fr}
+  .ot-runner-bar{top:56px;padding:10px 12px}
+}
+
+
 
 
 /* v186: topbar sync chip removed — sync status + Sync now live in

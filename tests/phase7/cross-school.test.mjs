@@ -80,9 +80,9 @@ function policyTables() {
 }
 
 describe('RLS shape (static, from repo SQL files)', () => {
-  it('RLS is enabled on every table (43 tables, files 01-70)', () => {
+  it('RLS is enabled on every table (45 tables, files 01-72)', () => {
     const tables = allTables();
-    assert.equal(tables.length, 43, `expected 43 ss_ tables, got ${tables.length}: ${tables.join(', ')}`); // v141: + ss_parent_sessions (SQL 52); tt: + ss_timetable (SQL 55); v161: + ss_push_tokens (SQL 60); Phase 2 AI: + 6 ss_ai_* tables (SQL 62); Phase 8 RAG: + 2 ss_school_document* tables (SQL 63); Enterprise AI OS: + ss_ai_memory (SQL 64); + ss_ai_automation_settings + ss_ai_automation_global (SQL 65); + ss_ai_automation_runs (SQL 66); Phase 0: + ss_ai_automation_budgets (SQL 70)
+    assert.equal(tables.length, 45, `expected 45 ss_ tables, got ${tables.length}: ${tables.join(', ')}`); // v141: + ss_parent_sessions (SQL 52); tt: + ss_timetable (SQL 55); v161: + ss_push_tokens (SQL 60); Phase 2 AI: + 6 ss_ai_* tables (SQL 62); Phase 8 RAG: + 2 ss_school_document* tables (SQL 63); Enterprise AI OS: + ss_ai_memory (SQL 64); + ss_ai_automation_settings + ss_ai_automation_global (SQL 65); + ss_ai_automation_runs (SQL 66); Phase 0: + ss_ai_automation_budgets (SQL 70); v189: + ss_online_tests + ss_test_submissions (SQL 72)
     const enabled = [...new Set([...sqlCode.matchAll(/alter table public\.(ss_[a-z_0-9]+)\s+enable row level security/gi)].map((m) => m[1]))].sort();
     for (const t of tables) assert.ok(enabled.includes(t), `${t}: RLS not enabled`);
   });

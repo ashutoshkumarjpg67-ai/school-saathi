@@ -43,6 +43,8 @@ const CHILD_TABLES = [
   'ss_parent_pin_attempts',
   'ss_holidays',
   'ss_timetable',
+  'ss_test_submissions',
+  'ss_online_tests',
   'ss_classes',
   'ss_parent_sessions',
   'ss_push_tokens',

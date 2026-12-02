@@ -369,16 +369,16 @@ describe('v185 M-6 — CSS hygiene: no dead/duplicated rules, no visual change',
 });
 
 describe('v185 version markers', () => {
-  test('APP_VERSION, version.json and package.json are all 188', () => {
+  test('APP_VERSION, version.json and package.json are all 189', () => {
     const app = createAppContext();
-    assert.equal(app.get('APP_VERSION'), 188);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8')).version, 188);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version, '188.0.0');
+    assert.equal(app.get('APP_VERSION'), 189);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8')).version, 189);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version, '189.0.0');
   });
-  test('sw.js cache is school-saathi-v188 with ?v=185 assets', () => {
+  test('sw.js cache is school-saathi-v189 with ?v=185 assets', () => {
     const SW_SRC = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-    assert.match(SW_SRC, /CACHE_NAME = 'school-saathi-v188'/);
-    assert.ok(SW_SRC.includes('app.js?v=188'), 'app.js?v=188 missing from sw.js precache');
+    assert.match(SW_SRC, /CACHE_NAME = 'school-saathi-v189'/);
+    assert.ok(SW_SRC.includes('app.js?v=189'), 'app.js?v=189 missing from sw.js precache');
   });
 });
 

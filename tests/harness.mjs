@@ -42,6 +42,7 @@ const LOAD_ORDER = [
   'js/modules/academics-ui.js',
   'js/modules/people-ui.js',
   'js/modules/certificates.js',
+  'js/modules/online-tests.js',
   'js/modules/ai-center.js',
   'scripts/seed-fixtures.js',
 ];
