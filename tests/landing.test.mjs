@@ -34,7 +34,9 @@ describe('landing page exists and is self-contained', () => {
   });
 
   it('makes no network call and loads no external script or asset', () => {
-    assert.ok(!/https?:\/\//.test(landing), 'landing.html: no http(s) URLs allowed');
+    // SEO metadata (canonical + og/twitter tags) carries absolute URLs; they are never fetched.
+    const body = landing.replace(/<link rel="canonical"[^>]*>|<meta (?:property="og:|name="twitter:)[^>]*>/g, '');
+    assert.ok(!/https?:\/\//.test(body), 'landing.html: no http(s) URLs allowed');
     assert.ok(!/<script[^>]+src=/.test(landing), 'landing.html: no external <script src>');
     assert.ok(!/supabase\.co/.test(landing), 'landing.html: no Supabase host');
     assert.ok(!/fetch\s*\(|XMLHttpRequest/.test(landing), 'landing.html: no fetch/XHR');
