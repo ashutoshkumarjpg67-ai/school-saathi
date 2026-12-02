@@ -882,6 +882,82 @@ function aiIconSvg(kind) {
   return '';
 }
 
+function aiExtractQuizJson(text) {
+  var s = String(text || '');
+  var m = /```(?:json)?\s*([\s\S]*?)\s*```/i.exec(s);
+  var raw = m ? m[1].trim() : '';
+  if (!raw) {
+    var i1 = s.indexOf('['), i2 = s.lastIndexOf(']');
+    if (i1 !== -1 && i2 > i1) raw = s.slice(i1, i2 + 1).trim();
+  }
+  if (!raw || raw[0] !== '[') return null;
+  if (typeof parseBulkQuestions === 'function') {
+    var parsed = parseBulkQuestions(raw);
+    return (parsed && parsed.questions && parsed.questions.length) ? parsed.questions : null;
+  }
+  return null;
+}
+
+function aiImportMsgToOnlineTest(idx) {
+  var ms = (aiState.messages || [])[idx];
+  if (!ms) return;
+  var qs = aiExtractQuizJson(ms.content);
+  if (!qs || !qs.length) {
+    toast(langIsHi() ? 'इस उत्तर में वैध JSON प्रश्न नहीं मिले' : 'No valid JSON questions found in this reply');
+    return;
+  }
+  if (typeof otNewTest === 'function' && typeof otState !== 'undefined') {
+    go('onlineTests');
+    otNewTest();
+    if (otState.draftTest) {
+      otState.draftTest.title = langIsHi() ? 'AI जेनरेटेड ऑनलाइन टेस्ट' : 'AI Generated Online Test';
+      otState.draftTest.questions = qs;
+      otState.draftTest.totalMarks = typeof otCalcTotalMarks === 'function' ? otCalcTotalMarks(qs) : qs.length;
+      renderPage();
+      toast(langIsHi() ? qs.length + ' AI प्रश्न ऑनलाइन टेस्ट में लोड हो गए!' : qs.length + ' AI questions loaded into Online Tests!');
+    }
+  }
+}
+
+function aiResetPermsSafeMode() {
+  var hi = langIsHi();
+  var run = function () {
+    AI_AUTOMATION_TASKS.forEach(function (tk) {
+      aiSetTaskPermission(tk.id, 'ask');
+    });
+    toast(hi ? 'सभी नियम सुरक्षित मोड (Ask) पर रीसेट हो गए' : 'All automation rules reset to Safe Mode (Ask)');
+  };
+  if (typeof confirmModal === 'function') {
+    confirmModal({
+      title: hi ? 'सेफ़ मोड रीसेट?' : 'Reset All Rules to Ask?',
+      body: hi ? 'सभी ऑटोमेशन कार्यों को "पूछें (Ask)" मोड पर सेट किया जाएगा।' : 'Set every automation task back to "Ask" (require approval before running).',
+      confirmLabel: hi ? 'हाँ, रीसेट करें' : 'Reset to Ask',
+      onConfirm: run
+    });
+  } else {
+    run();
+  }
+}
+
+function aiApproveAllPending() {
+  var hi = langIsHi();
+  var pend = (aiState.approvals || []).filter(function (a) { return a.status === 'pending'; });
+  if (!pend.length) return;
+  var run = function () {
+    pend.forEach(function (ap) { aiDecideApproval(ap.id, 'approve'); });
+  };
+  if (typeof confirmModal === 'function') {
+    confirmModal({
+      title: hi ? pend.length + ' पेंडिंग अप्रूवल लागू करें?' : 'Approve All ' + pend.length + ' Pending Actions?',
+      body: hi ? 'ये सभी प्रस्तावित कार्य लागू हो जाएँगे (बाद में Rollback उपलब्ध रहेगा)।' : 'All pending AI-proposed actions will be executed (Rollback remains available).',
+      confirmLabel: hi ? '✓ सभी अप्रूव करें' : '✓ Approve All',
+      onConfirm: run
+    });
+  } else {
+    run();
+  }
+}
+
 function aiVoiceControlsHtml(inputId, hi) {
   var vLang = aiGetVoiceLang();
   var micLbl = aiState.listening ? (aiIconSvg('stop') + (hi ? ' रोकें' : ' Stop')) : (aiIconSvg('mic') + (hi ? ' बोलें' : ' Speak'));
@@ -993,10 +1069,15 @@ function aiCenterPage() {
           var toolLine = (!isU && ms.toolCalls && ms.toolCalls.length)
             ? '<div class="ai-msg-actions"><span class="muted">🔧 ' + ms.toolCalls.map(function (tc) { return esc(tc.name) + (tc.staged ? ' ✓ staged for approval' : tc.executed ? ' ✓ done' : tc.ok ? ' ✓' : ' ✕'); }).join(' • ') + '</span></div>'
             : '';
+          var quizQs198 = (!isU && ms.agent !== 'system') ? aiExtractQuizJson(ms.content) : null;
+          var quizBtn198 = quizQs198
+            ? '<button type="button" class="ai-mini-btn ai-gold-btn" onclick="aiImportMsgToOnlineTest(' + idx + ')">💻 ' + (hi ? 'ऑनलाइन टेस्ट में लोड करें (' + quizQs198.length + ')' : 'Load in Online Tests (' + quizQs198.length + ')') + '</button>'
+            : '';
           var actions = !isU && ms.agent !== 'system'
             ? '<div class="ai-msg-actions">' +
                 '<button type="button" class="ai-mini-btn" onclick="aiSpeakMsg(' + idx + ')">' + (aiState.speakingIdx === idx ? aiIconSvg('stop') + ' ' + (hi ? 'रोकें' : 'Stop') : aiIconSvg('vol') + ' ' + (hi ? 'सुनें' : 'Listen')) + '</button>' +
                 '<button type="button" class="ai-mini-btn" onclick="aiCopyMsg(' + idx + ')">' + aiIconSvg('copy') + ' ' + (hi ? 'कॉपी' : 'Copy') + '</button>' +
+                quizBtn198 +
               '</div>'
             : '';
           var dtTag = ms.at ? ' · ' + esc(String(ms.at).slice(0, 10)) : '';
@@ -1066,8 +1147,14 @@ function aiCenterPage() {
       '<aside class="ai-side-rail">' + pulseCard + historyCard + '</aside>' +
     '</div>';
   } else if (aiState.tab === 'approvals') {
-    var apprHtml = aiState.approvals.length
-      ? aiState.approvals.map(function (ap) {
+    var apF = aiState.apprFilter || 'all';
+    var filteredApprs = (aiState.approvals || []).filter(function (ap) {
+      if (apF === 'pending') return (ap.status || 'pending') === 'pending';
+      if (apF === 'executed') return ap.status === 'executed';
+      return true;
+    });
+    var apprHtml = filteredApprs.length
+      ? filteredApprs.map(function (ap) {
           var badge = ap.status === 'executed' ? 'green' : ap.status === 'rejected' || ap.status === 'failed' ? 'red' : ap.status === 'rolled_back' ? 'grey' : 'orange';
           var btns = ap.status === 'pending'
             ? '<div class="toolbar mt-8"><button type="button" class="btn green sm" onclick="aiDecideApproval(\'' + esc(ap.id) + '\',\'approve\')">✓ ' + (hi ? 'अप्रूव करें' : 'Approve') + '</button><button type="button" class="btn ghost sm danger" onclick="aiDecideApproval(\'' + esc(ap.id) + '\',\'reject\')">✕ ' + (hi ? 'अस्वीकार करें' : 'Reject') + '</button></div>'
@@ -1076,12 +1163,22 @@ function aiCenterPage() {
             : '';
           return '<div class="notice"><div class="head-row"><b>' + esc(aiActionLabel(ap.action_type, hi)) + '</b> <span class="badge ' + badge + '">' + esc(ap.status || 'pending') + '</span></div><p>' + esc(ap.preview_summary || '') + '</p>' + btns + '</div>';
         }).join('')
-      : '<div class="empty">' + (hi ? 'अभी कोई पेंडिंग अप्रूवल नहीं है।' : 'No pending AI actions awaiting approval.') + '</div>';
+      : '<div class="empty">' + (hi ? 'इस श्रेणी में कोई अप्रूवल नहीं है।' : 'No pending AI actions awaiting approval.') + '</div>';
+    var filterPills = '<div class="pill-tabs">' + [
+      ['all', hi ? 'सभी' : 'All'],
+      ['pending', (hi ? 'पेंडिंग' : 'Pending') + ' (' + pendApprCount + ')'],
+      ['executed', hi ? 'लागू' : 'Executed']
+    ].map(function (fp) {
+      return '<button type="button" class="' + (apF === fp[0] ? 'on' : '') + '" onclick="aiState.apprFilter=\'' + fp[0] + '\';renderPage()">' + fp[1] + '</button>';
+    }).join('') + '</div>';
+    var approveAllBtn = pendApprCount >= 2
+      ? '<button type="button" class="btn green sm" onclick="aiApproveAllPending()">✓ ' + (hi ? 'सभी अप्रूव (' + pendApprCount + ')' : 'Approve All (' + pendApprCount + ')') + '</button>'
+      : '';
     // AI Tasks (old Tasks tab) fold into Approvals — one queue to watch.
     var tasksHtml = '<div class="card"><div class="head-row"><h3>✅ ' + (hi ? 'AI टास्क्स' : 'AI Tasks') + '</h3><button type="button" class="btn ghost sm" onclick="aiRefreshDashboard()">↻ ' + (hi ? 'रिफ्रेश' : 'Refresh') + '</button></div>' +
       (aiState.tasks.length ? aiState.tasks.map(function (tk) { return '<div class="notice"><div class="head-row"><b>' + esc(tk.title) + '</b><span class="badge blue">' + esc(tk.status || 'open') + '</span></div></div>'; }).join('') : '<div class="empty">' + (hi ? 'अभी कोई AI टास्क नहीं है।' : 'No AI tasks created yet.') + '</div>') +
     '</div>';
-    content = '<div class="card"><div class="head-row"><h3>🛡️ ' + (hi ? 'पेंडिंग अप्रूवल (Human-in-the-Loop)' : 'Pending Approvals (Human-in-the-Loop)') + '</h3><button type="button" class="btn ghost sm" onclick="aiRefreshDashboard()">↻ ' + (hi ? 'रिफ्रेश' : 'Refresh') + '</button></div>' +
+    content = '<div class="card"><div class="head-row"><h3>🛡️ ' + (hi ? 'पेंडिंग अप्रूवल (Human-in-the-Loop)' : 'Pending Approvals (Human-in-the-Loop)') + '</h3><div class="toolbar">' + filterPills + approveAllBtn + '<button type="button" class="btn ghost sm" onclick="aiRefreshDashboard()">↻ ' + (hi ? 'रिफ्रेश' : 'Refresh') + '</button></div></div>' +
       '<p class="card-sub">' + (hi ? 'AI द्वारा प्रस्तावित नोटिस, होमवर्क या कार्य आपकी अनुमति के बिना कभी लागू नहीं होते।' : 'AI-proposed notices, homework, and updates are staged here and never execute without explicit admin approval.') + '</p>' +
       apprHtml + '</div>' + tasksHtml;
   } else if (aiState.tab === 'agents') {
@@ -1107,8 +1204,13 @@ function aiCenterPage() {
       '<div class="stat ai-mini-stat"><div><div class="lbl">' + (hi ? 'AI मॉडल' : 'Model') + '</div><div class="val">' + esc(aiState.usage.model || '—') + '</div></div></div>' +
       '<div class="stat ai-mini-stat"><div><div class="lbl">' + (hi ? 'पिछला जवाब' : 'Last reply') + '</div><div class="val">' + (aiState.usage.lastLatencyMs ? Math.round(aiState.usage.lastLatencyMs) + ' ms' : '—') + '</div></div></div>' +
     '</div>';
+    var usagePct198 = (aiState.usageLoaded && aiState.usage.cap > 0) ? Math.min(100, Math.round((aiState.usage.monthCount / aiState.usage.cap) * 100)) : 0;
+    var usageBarCls = usagePct198 >= 95 ? 'crit' : usagePct198 >= 80 ? 'warn' : '';
+    var usageBarHtml = aiState.usageLoaded
+      ? '<div class="ai-quota-wrap mb-12"><div class="head-row"><span class="muted">' + (hi ? 'मासिक कोटा उपयोग' : 'Monthly Quota Used') + '</span><b>' + usagePct198 + '%</b></div><div class="ai-quota-track"><div class="ai-quota-fill ' + usageBarCls + '" style="width:' + usagePct198 + '%"></div></div></div>'
+      : '';
     var usageCard = '<div class="card"><div class="head-row"><h3>⚙️ ' + (hi ? 'AI यूज़ेज और सुरक्षा सेटिंग्स' : 'AI Usage & Security Settings') + '</h3><button type="button" class="btn ghost sm" onclick="aiRefreshDashboard()">↻ ' + (hi ? 'रिफ्रेश' : 'Refresh') + '</button></div>' +
-      usageGrid +
+      usageGrid + usageBarHtml +
       '<div class="kv"><b>' + (hi ? 'AI कुंजी स्थिति' : 'AI Key Status') + '</b><span><span class="badge ' + (aiState.usage.keyConfigured ? 'green' : 'red') + '">' + (aiState.usage.keyConfigured ? (hi ? 'सेट है' : 'Configured') : (hi ? 'सेट नहीं है' : 'Not configured')) + '</span></span></div>' +
       '<div class="kv"><b>' + (hi ? 'औसत जवाब समय (माह)' : 'Avg Reply Latency (Month)') + '</b><span>' + (aiState.usage.avgLatencyMs ? Math.round(aiState.usage.avgLatencyMs) + ' ms' : '—') + '</span></div>' +
       '<div class="kv"><b>' + (hi ? 'वॉइस इनपुट भाषा' : 'Voice Input Language') + '</b><span>' + (aiGetVoiceLang() === 'hi-IN' ? 'Hindi (hi-IN)' : 'English (en-IN)') + '</span></div>' +
@@ -1151,7 +1253,8 @@ function aiCenterPage() {
         '<button type="button" class="btn sm' + (aiState.permissions.paused ? ' ai-gold-btn' : ' danger') + '" onclick="aiSetKillSwitch(' + (!aiState.permissions.paused) + ')">' + (aiState.permissions.paused ? (hi ? '▶ फिर से चालू करें' : '▶ Resume All') : (hi ? '⏸ सब रोकें' : '⏸ Pause All')) + '</button></div></div>'
       : '';
     var permCard = '<div class="card"><div class="head-row"><h3>🛡️ ' + (hi ? 'ऑटोमेशन अनुमतियाँ (प्रति कार्य)' : 'Automation Permissions (Per Task)') + '</h3>' +
-      '<span class="badge ' + (aiState.permissions.paused ? 'red' : 'green') + '">' + (aiState.permissions.paused ? (hi ? 'सब रुका हुआ' : 'All Paused') : (hi ? 'चालू' : 'Active')) + '</span></div>' +
+      '<div class="toolbar">' + (canManagePerms ? '<button type="button" class="btn ghost sm" onclick="aiResetPermsSafeMode()">🛡️ ' + (hi ? 'सब Ask पर रीसेट' : 'Reset All to Ask') + '</button>' : '') +
+      '<span class="badge ' + (aiState.permissions.paused ? 'red' : 'green') + '">' + (aiState.permissions.paused ? (hi ? 'सब रुका हुआ' : 'All Paused') : (hi ? 'चालू' : 'Active')) + '</span></div></div>' +
       '<p class="card-sub">' + (hi ? 'हर ऑटोमेशन कार्य के लिए चुनें: पूछें (डिफ़ॉल्ट — हर बार अप्रूवल), हमेशा अनुमति (अपने-आप चले), या अनुमति नहीं (बंद)। चैट में लिखने वाले काम हमेशा अप्रूवल माँगते हैं — ये सेटिंग सिर्फ़ शेड्यूल्ड ऑटोमेशन के लिए है।' : 'Choose per automation task: Ask (default — approve every time), Always Allow (runs automatically), or Not Allow (disabled). Chat writes always ask for approval — these settings govern scheduled automation only.') + '</p>' +
       killRow +
       (canManagePerms ? permRows : '<div class="empty">' + (hi ? 'ऑटोमेशन अनुमतियाँ सिर्फ़ स्कूल एडमिन बदल सकता है।' : 'Only the school admin can change automation permissions.') + '</div>') +
