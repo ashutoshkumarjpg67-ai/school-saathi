@@ -159,3 +159,25 @@ test('v190: Match the Following, Short Answer, and Plain-Text/WhatsApp exam past
   assert.equal(out.score, 4); // 2/3 of 3 marks = 2 + 2 marks for short answer = 4
   assert.equal(out.total, 5);
 });
+
+test('v191: cross-device cloud sync registers ss_online_tests and ss_test_submissions in SB_SYNC_TABLES and online-tests-sync function exists', () => {
+  const ctx = createAppContext();
+  const res = JSON.parse(ctx.run(`JSON.stringify({
+    hasTests: !!SB_SYNC_TABLES.ss_online_tests,
+    hasSubs: !!SB_SYNC_TABLES.ss_test_submissions,
+    deletable: SB_SYNC_DELETABLE.indexOf('ss_online_tests') !== -1,
+    mappedTest: sbMapOnlineTestRow({ id: 'ot1', title: 'Quiz 1', cls: '6th-A', status: 'Published', questions: [{ id: 'q1', marks: 2 }] }, 'sch-1'),
+    mappedSub: sbMapTestSubmissionRow({ id: 's1', testId: 'ot1', studentId: 'stu1', studentName: 'Aarav', cls: '6th-A', score: 2, totalMarks: 2 }, 'sch-1')
+  })`));
+  assert.equal(res.hasTests, true);
+  assert.equal(res.hasSubs, true);
+  assert.equal(res.deletable, true);
+  assert.equal(res.mappedTest.school_id, 'sch-1');
+  assert.equal(res.mappedTest.total_marks, 2);
+  assert.equal(res.mappedSub.test_local_id, 'ot1');
+
+  const fnSrc = fs.readFileSync(path.join(ROOT, 'supabase', 'functions', 'online-tests-sync', 'index.ts'), 'utf8');
+  assert.match(fnSrc, /student_fetch/);
+  assert.match(fnSrc, /student_submit/);
+  assert.match(fnSrc, /teacher_save/);
+});

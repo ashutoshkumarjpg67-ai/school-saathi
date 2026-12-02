@@ -16,8 +16,80 @@ var otState = {
   startedAt: 0,
   endsAt: 0,
   timerHandle: null,
-  showBulkBox: false
+  showBulkBox: false,
+  cloudFetchedAt: 0
 };
+
+/* ================= Cross-Device Cloud Sync Helper (v191) ================= */
+function otCallSyncFn(payload) {
+  try {
+    if (typeof fetch !== 'function' || typeof SB_URL === 'undefined' || !SB_URL) return Promise.resolve({ ok: false });
+    if (typeof sbIsOnline === 'function' && !sbIsOnline()) return Promise.resolve({ ok: false });
+    return fetch(SB_URL + '/functions/v1/online-tests-sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'apikey': (typeof SB_KEY !== 'undefined' ? SB_KEY : '') },
+      body: JSON.stringify(payload)
+    }).then(function (r) { return r.json(); }).catch(function () { return { ok: false }; });
+  } catch (e) { return Promise.resolve({ ok: false }); }
+}
+
+function otMapSrvTest(row) {
+  return {
+    id: row.local_id || ('srv-' + row.id),
+    title: row.title || '',
+    cls: row.cls || '',
+    subject: row.subject || '',
+    durationMin: row.duration_min || 20,
+    totalMarks: row.total_marks || 0,
+    status: row.status || 'Draft',
+    questions: Array.isArray(row.questions) ? row.questions : [],
+    createdBy: row.created_by || '',
+    dueDate: row.due_date || '',
+    createdAt: row.created_at || ''
+  };
+}
+
+function otMapSrvSub(row) {
+  var tm = Number(row.total_marks) || 0, sc = Number(row.score) || 0;
+  return {
+    id: row.local_id || ('srv-' + row.id),
+    testId: row.test_local_id || '',
+    studentId: row.student_local_id || '',
+    studentName: row.student_name || '',
+    cls: row.cls || '',
+    answers: row.answers || {},
+    score: sc,
+    totalMarks: tm,
+    pct: tm > 0 ? Math.round((sc / tm) * 1000) / 10 : 0,
+    submittedAt: row.submitted_at || ''
+  };
+}
+
+function otCloudRefreshIfNeeded(force) {
+  if (!force && Date.now() - otState.cloudFetchedAt < 15000) return;
+  if (state.role === 'student' || state.role === 'parent') {
+    var me = typeof meStudent === 'function' ? meStudent() : null;
+    if (db && db.cloudSchoolId && me && me.srvId) {
+      otState.cloudFetchedAt = Date.now();
+      otCallSyncFn({ action: 'student_fetch', school_id: db.cloudSchoolId, student_srv_id: me.srvId }).then(function (res) {
+        if (!res || !res.ok) return;
+        ensureOnlineTestsDb();
+        db.onlineTests = (res.tests || []).map(otMapSrvTest);
+        db.testSubmissions = (res.submissions || []).map(otMapSrvSub);
+        if (state.view === 'onlineTests' && !otState.takingId) renderPage();
+      });
+    }
+  } else if (state.role === 'teacher' && state.cloudTeacherToken) {
+    otState.cloudFetchedAt = Date.now();
+    otCallSyncFn({ action: 'teacher_fetch', token: state.cloudTeacherToken }).then(function (res) {
+      if (!res || !res.ok) return;
+      ensureOnlineTestsDb();
+      db.onlineTests = (res.tests || []).map(otMapSrvTest);
+      db.testSubmissions = (res.submissions || []).map(otMapSrvSub);
+      if (state.view === 'onlineTests' && !otState.editingId) renderPage();
+    });
+  }
+}
 
 function otHi() {
   return typeof langIsHi === 'function' ? langIsHi() : (typeof curLang !== 'undefined' && curLang === 'hi');
@@ -529,6 +601,9 @@ function otSaveTest(publishNow) {
   if (existingIdx >= 0) db.onlineTests[existingIdx] = d;
   else db.onlineTests.unshift(d);
   saveDB(db);
+  if (state.role === 'teacher' && state.cloudTeacherToken) {
+    otCallSyncFn({ action: 'teacher_save', token: state.cloudTeacherToken, test: d });
+  }
   if (typeof logAudit === 'function') logAudit(existingIdx >= 0 ? 'Online test updated' : 'Online test created', d.title + ' (' + d.cls + ', ' + d.questions.length + ' Qs, ' + d.status + ')');
   otState.editingId = null;
   otState.draftTest = null;
@@ -547,6 +622,9 @@ function otSetTestStatus(id, nextStatus) {
   if (state.role === 'teacher' && otAllowedClasses().indexOf(testObj.cls) === -1) { toast(t('tNotAllowed')); return; }
   testObj.status = nextStatus;
   saveDB(db);
+  if (state.role === 'teacher' && state.cloudTeacherToken) {
+    otCallSyncFn({ action: 'teacher_save', token: state.cloudTeacherToken, test: testObj });
+  }
   if (typeof logAudit === 'function') logAudit('Online test ' + nextStatus.toLowerCase(), testObj.title + ' (' + testObj.cls + ')');
   toast(otHi() ? 'स्टेटस बदला गया: ' + nextStatus : 'Status updated: ' + nextStatus);
   renderPage();
@@ -561,6 +639,9 @@ function otDeleteTest(id) {
   var doDel = function () {
     db.onlineTests = db.onlineTests.filter(function (x) { return x.id !== id; });
     saveDB(db);
+    if (state.role === 'teacher' && state.cloudTeacherToken) {
+      otCallSyncFn({ action: 'teacher_delete', token: state.cloudTeacherToken, local_id: id });
+    }
     if (typeof logAudit === 'function') logAudit('Online test deleted', testObj.title + ' (' + testObj.cls + ')');
     toast(otHi() ? 'टेस्ट हटाया गया' : 'Test deleted');
     renderPage();
@@ -643,6 +724,9 @@ function otSubmitTest(autoTimeUp) {
   };
   db.testSubmissions.unshift(sub);
   saveDB(db);
+  if (db && db.cloudSchoolId && me && me.srvId) {
+    otCallSyncFn({ action: 'student_submit', school_id: db.cloudSchoolId, student_srv_id: me.srvId, submission: sub });
+  }
   otState.takingId = null;
   otState.answers = {};
   otState.reviewSubId = sub.id;
@@ -841,6 +925,7 @@ function otRenderRunner(testId, hi) {
 
 function onlineTestsPage() {
   ensureOnlineTestsDb();
+  otCloudRefreshIfNeeded(false);
   var hi = otHi();
   if (otState.reviewSubId) return otRenderReview(otState.reviewSubId, hi);
   if (otState.takingId && state.role === 'student') return otRenderRunner(otState.takingId, hi);

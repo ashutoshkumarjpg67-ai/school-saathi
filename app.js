@@ -35,7 +35,7 @@
 'use strict';
 
 /* ================= constants ================= */
-var APP_VERSION = 190;
+var APP_VERSION = 191;
 var DB_KEY = 'schoolSaathiDBv1';
 var SESSION_KEY = 'schoolSaathiSession';
 var SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // Phase 1 (CR-1/H-1): absolute max age of a local session — 30 days from the interactive login.
@@ -910,7 +910,7 @@ function sbSyncDetailsRefresh() {
   } catch (e) {}
   sbSyncConflictsRefresh(); // v107: the conflicts list lives beside the details
 }
-var SB_CONFLICT_TABLE_LABELS = { ss_students: 'Student', ss_teachers: 'Teacher', ss_staff: 'Staff', ss_fee_records: 'Fee record', ss_fee_structure: 'Fee structure', ss_attendance: 'Attendance', ss_marks: 'Marks', ss_exams: 'Exam', ss_homework: 'Homework', ss_notices: 'Notice', ss_holidays: 'Holiday', ss_timetable: 'Timetable', ss_receipts: 'Receipt', ss_schools: 'School profile' };
+var SB_CONFLICT_TABLE_LABELS = { ss_students: 'Student', ss_teachers: 'Teacher', ss_staff: 'Staff', ss_fee_records: 'Fee record', ss_fee_structure: 'Fee structure', ss_attendance: 'Attendance', ss_marks: 'Marks', ss_exams: 'Exam', ss_homework: 'Homework', ss_notices: 'Notice', ss_holidays: 'Holiday', ss_timetable: 'Timetable', ss_online_tests: 'Online test', ss_test_submissions: 'Test submission', ss_receipts: 'Receipt', ss_schools: 'School profile' };
 var SB_CONFLICT_HIDE_KEYS = { id: 1, school_id: 1, local_id: 1, created_at: 1, updated_at: 1, _adoptedByNaturalKey: 1, photo_url: 1, photo_data_url: 1 };
 // v150 (security): field names that carry a credential. The conflict
 // view prints rows field-by-field, and a teacher/staff row carries
@@ -1762,7 +1762,7 @@ function sbLocalCountsReal(d) {
     activities: sbCountUnique(d.activities, sbActivityKey),
     teachers: real('ss_teachers', d.teachers), exams: real('ss_exams', d.exams),
     marks: sbCountUnique((d.marks || []).filter(function (m) { return !sbIsSeedExamId(m.examId, d) && !sbIsSeedStudentId(m.studentId, d); }), function (m) { return m.examId + '|' + m.studentId; }),
-    homework: real('ss_homework', d.homework), notices: real('ss_notices', d.notices), holidays: real('ss_holidays', d.holidays), timetable: real('ss_timetable', d.timetable) };
+    homework: real('ss_homework', d.homework), notices: real('ss_notices', d.notices), holidays: real('ss_holidays', d.holidays), timetable: real('ss_timetable', d.timetable), onlineTests: real('ss_online_tests', d.onlineTests), testSubmissions: real('ss_test_submissions', d.testSubmissions) };
 }
 // v64: paged fetch — the sync pull/download/verify/upload-dedupe used to
 // fetch each table with a single `limit=5000`, so a table with more than
@@ -1910,7 +1910,7 @@ function sbVerifyCounts(token, schoolId, counts) {
     ['ss_receipts', 'receipt_no', counts.receipts], ['ss_audit_log', 'ts', counts.auditLog],
     ['ss_activities', 'title', counts.activities], ['ss_teachers', 'local_id', counts.teachers],
     ['ss_exams', 'local_id', counts.exams], ['ss_marks', 'exam_id', counts.marks],
-    ['ss_homework', 'local_id', counts.homework], ['ss_notices', 'local_id', counts.notices], ['ss_holidays', 'local_id', counts.holidays], ['ss_timetable', 'local_id', counts.timetable]
+    ['ss_homework', 'local_id', counts.homework], ['ss_notices', 'local_id', counts.notices], ['ss_holidays', 'local_id', counts.holidays], ['ss_timetable', 'local_id', counts.timetable], ['ss_online_tests', 'local_id', counts.onlineTests], ['ss_test_submissions', 'local_id', counts.testSubmissions]
   ];
   // v52: the 12 count checks ran as 12 SEQUENTIAL round-trips — the
   // manual "Back Up Now" path spent most of its 90s+ stall here (and
@@ -2449,6 +2449,20 @@ function sbSyncUploadMissing(account, sbUid, token) {
         function (row) { return row.local_id; });
     });
   }
+  function stepOnlineTests() {
+    return step('ss_online_tests', function () {
+      var rows = (d.onlineTests || []).map(function (r) { return sbMapOnlineTestRow(r, schoolId); });
+      var upload = schoolRecreated ? freshRows('ss_online_tests', rows, function (row) { return row.local_id; }) : rows;
+      return sbUploadMissing(token, schoolId, 'ss_online_tests', 'local_id', upload, function (row) { return row.local_id; });
+    });
+  }
+  function stepTestSubmissions() {
+    return step('ss_test_submissions', function () {
+      var rows = (d.testSubmissions || []).map(function (r) { return sbMapTestSubmissionRow(r, schoolId); });
+      var upload = schoolRecreated ? freshRows('ss_test_submissions', rows, function (row) { return row.local_id; }) : rows;
+      return sbUploadMissing(token, schoolId, 'ss_test_submissions', 'local_id', upload, function (row) { return row.local_id; });
+    });
+  }
   function stepAuditLog() {
     return step('ss_audit_log', function () {
       var auRows = (d.auditLog || []).map(function (a) { return sbMapAudit(a, schoolId); });
@@ -2502,7 +2516,7 @@ function sbSyncUploadMissing(account, sbUid, token) {
     // PATCH stays last, after the tables. Per-table error handling is
     // unchanged: step() still records a failure per table and the
     // chain continues with the rest.
-    return Promise.all([stepFeeStructure(), stepStudents(), stepTeachers(), stepStaff(), stepClasses(), stepExams(), stepNotices(), stepHolidays(), stepTimetable(), stepAuditLog(), stepActivities()]);
+    return Promise.all([stepFeeStructure(), stepStudents(), stepTeachers(), stepStaff(), stepClasses(), stepExams(), stepNotices(), stepHolidays(), stepTimetable(), stepOnlineTests(), stepTestSubmissions(), stepAuditLog(), stepActivities()]);
   }).then(function () {
     return Promise.all([stepFeeRecords(), stepAttendance(), stepReceipts(), stepMarks(), stepHomework()]);
   }).then(function () {
@@ -3215,6 +3229,13 @@ function sbApplyServerRows(d, schoolRow, byTable, account, sid) {
   d.notices = mergeById('ss_notices', d.notices || [], byTable.ss_notices || [], function (row) { return { id: row.local_id || ('srv-' + row.id), title: row.title || '', date: row.notice_date || '', body: row.body || '' }; });
   d.holidays = mergeById('ss_holidays', d.holidays || [], byTable.ss_holidays || [], function (row) { return { id: row.local_id || ('srv-' + row.id), date: row.holiday_date || '', cls: row.cls || '', reason: row.reason || '' }; });
   d.timetable = mergeById('ss_timetable', d.timetable || [], byTable.ss_timetable || [], function (row) { return { id: row.local_id || ('srv-' + row.id), cls: row.cls || '', day: row.day_of_week || 1, period: row.period || 1, subject: row.subject || '', teacher: row.teacher || '' }; });
+  d.onlineTests = mergeById('ss_online_tests', d.onlineTests || [], byTable.ss_online_tests || [], function (row) {
+    return { id: row.local_id || ('srv-' + row.id), title: row.title || '', cls: row.cls || '', subject: row.subject || '', durationMin: row.duration_min || 20, totalMarks: row.total_marks || 0, status: row.status || 'Draft', questions: Array.isArray(row.questions) ? row.questions : [], createdBy: row.created_by || '', dueDate: row.due_date || '', createdAt: row.created_at || '' };
+  });
+  d.testSubmissions = mergeById('ss_test_submissions', d.testSubmissions || [], byTable.ss_test_submissions || [], function (row) {
+    var tm = Number(row.total_marks) || 0, sc = Number(row.score) || 0;
+    return { id: row.local_id || ('srv-' + row.id), testId: row.test_local_id || '', studentId: row.student_local_id || '', studentName: row.student_name || '', cls: row.cls || '', answers: row.answers || {}, score: sc, totalMarks: tm, pct: tm > 0 ? Math.round((sc / tm) * 1000) / 10 : 0, submittedAt: row.submitted_at || '' };
+  });
   if (byTable.ss_admission_requests) {
     d.admissionRequests = mergeById('ss_admission_requests', d.admissionRequests || [], byTable.ss_admission_requests, function (row) { return sbRowToAdmissionRequest(row, stuMap); });
   }
@@ -3619,6 +3640,14 @@ function sbSyncFindFromBatch(batch, table, entry, schoolId, maps, uid) {
   }
   return null;
 }
+function sbMapOnlineTestRow(tObj, schoolId) {
+  var qs = Array.isArray(tObj.questions) ? tObj.questions : [];
+  var tm = Number(tObj.totalMarks) || qs.reduce(function (s, q) { return s + (Number(q && q.marks) || 1); }, 0);
+  return { school_id: schoolId, local_id: tObj.id, title: tObj.title || '', cls: tObj.cls || '', subject: tObj.subject || '', duration_min: Number(tObj.durationMin) || 20, total_marks: tm, status: tObj.status || 'Draft', questions: qs, created_by: tObj.createdBy || '', due_date: tObj.dueDate || '' };
+}
+function sbMapTestSubmissionRow(sub, schoolId) {
+  return { school_id: schoolId, local_id: sub.id, test_local_id: sub.testId || '', student_local_id: sub.studentId || '', student_name: sub.studentName || '', cls: sub.cls || '', answers: sub.answers || {}, score: Math.round(Number(sub.score) || 0), total_marks: Math.round(Number(sub.totalMarks) || 0), submitted_at: sub.submittedAt || new Date().toISOString() };
+}
 function sbSyncMapRow(table, row, schoolId, maps, d) {
   // Local row -> server payload. Foreign keys resolve through the id
   // maps; a not-yet-pushed student/exam maps to null and the row is
@@ -3633,6 +3662,8 @@ function sbSyncMapRow(table, row, schoolId, maps, d) {
   if (table === 'ss_notices') return sbMapNotice(row, schoolId);
   if (table === 'ss_holidays') return sbMapHoliday(row, schoolId);
   if (table === 'ss_timetable') return sbMapTimetable(row, schoolId); // tt: timetable rows ride the outbox like holiday rows do
+  if (table === 'ss_online_tests') return sbMapOnlineTestRow(row, schoolId);
+  if (table === 'ss_test_submissions') return sbMapTestSubmissionRow(row, schoolId);
   if (table === 'ss_admission_requests') return sbMapAdmissionRequest(row, schoolId, maps.stu);
   if (table === 'ss_receipts') {
     var byId = {};
@@ -3662,9 +3693,11 @@ var SB_SYNC_TABLES = {
   ss_homework: { local: 'homework', key: 'id' }, ss_notices: { local: 'notices', key: 'id' },
   ss_holidays: { local: 'holidays', key: 'id' },
   ss_timetable: { local: 'timetable', key: 'id' }, // tt: the weekly timetable syncs to ss_timetable (SQL 55)
+  ss_online_tests: { local: 'onlineTests', key: 'id' }, // v191: online tests sync to ss_online_tests (SQL 72)
+  ss_test_submissions: { local: 'testSubmissions', key: 'id' }, // v191: test submissions sync to ss_test_submissions (SQL 72)
   ss_admission_requests: { local: 'admissionRequests', key: 'id' }, ss_receipts: { local: 'receipts', key: 'receiptNo' }
 };
-var SB_SYNC_DELETABLE = ['ss_fee_records', 'ss_fee_structure', 'ss_attendance', 'ss_marks', 'ss_holidays', 'ss_classes', 'ss_homework', 'ss_notices', 'ss_timetable']; // v119: a deleted class row must leave the server too, or the pull restores it // v124: a deleted homework row must leave the server too // v126: a deleted notice must leave the server too // tt: a deleted timetable row must leave the server too
+var SB_SYNC_DELETABLE = ['ss_fee_records', 'ss_fee_structure', 'ss_attendance', 'ss_marks', 'ss_holidays', 'ss_classes', 'ss_homework', 'ss_notices', 'ss_timetable', 'ss_online_tests']; // v119: a deleted class row must leave the server too, or the pull restores it // v124: a deleted homework row must leave the server too // v126: a deleted notice must leave the server too // tt: a deleted timetable row must leave the server too // v191: deleted online test leaves server too
 function sbSyncTableHashes(d, schoolId, maps) {
   // Canonical hash per row = the exact server payload it would push.
   // Local rows and server-derived rows hash identically when their
@@ -4051,7 +4084,7 @@ function sbSyncFindServerRow(table, entry, token, schoolId, maps, uid) {
   // the live find returned the 42703 error for the exact query the app
   // sends). Any future table without updated_at must be added here.
   // tt: ss_timetable (SQL 55) has no updated_at either — same branch.
-  var findCols105 = table === 'ss_receipts' ? 'id,updated_at,student_id,total,receipt_date,student_name,month' : (table === 'ss_holidays' || table === 'ss_timetable' ? 'id' : 'id,updated_at');
+  var findCols105 = table === 'ss_receipts' ? 'id,updated_at,student_id,total,receipt_date,student_name,month' : (table === 'ss_holidays' || table === 'ss_timetable' || table === 'ss_online_tests' || table === 'ss_test_submissions' ? 'id' : 'id,updated_at');
   // v44: a stored server id is only a hint — the row may have been
   // deleted and re-created under a new id (live: the V21 student row
   // was re-created 9 Nov 12:37 UTC with a new uuid but the same
@@ -4635,7 +4668,7 @@ function sbSyncGuardHit(d, byTable) {
     // never be on the server and must not trip the migration guard.
     ['ss_receipts', rc45.receipts],
     ['ss_marks', rc45.marks], ['ss_homework', rc45.homework],
-    ['ss_notices', rc45.notices], ['ss_holidays', rc45.holidays], ['ss_timetable', rc45.timetable], ['ss_admission_requests', (d.admissionRequests || []).length]
+    ['ss_notices', rc45.notices], ['ss_holidays', rc45.holidays], ['ss_timetable', rc45.timetable], ['ss_online_tests', rc45.onlineTests], ['ss_test_submissions', rc45.testSubmissions], ['ss_admission_requests', (d.admissionRequests || []).length]
   ];
   for (var i = 0; i < checks.length; i++) {
     if (checks[i][1] > 0 && !(byTable[checks[i][0]] || []).length) return checks[i][0];
@@ -4658,7 +4691,7 @@ function sbSyncPullRun(account, sbUid, token, serverSchoolId) {
     : sbGetServerSchoolId(sbUid, token).then(function (row) { return row ? row.id : null; });
   return idP.then(function (sid) {
     if (!sid) return { done: false, reason: 'no-server-school' };
-    var tables = ['ss_fee_structure', 'ss_students', 'ss_teachers', 'ss_staff', 'ss_classes', 'ss_exams', 'ss_fee_records', 'ss_attendance', 'ss_receipts', 'ss_marks', 'ss_homework', 'ss_notices', 'ss_holidays', 'ss_timetable', 'ss_admission_requests']; // v90: ss_staff joins the pull (the staff list mirrors the server); v119: ss_classes joins it too // tt: ss_timetable joins it too (SQL 55)
+    var tables = ['ss_fee_structure', 'ss_students', 'ss_teachers', 'ss_staff', 'ss_classes', 'ss_exams', 'ss_fee_records', 'ss_attendance', 'ss_receipts', 'ss_marks', 'ss_homework', 'ss_notices', 'ss_holidays', 'ss_timetable', 'ss_online_tests', 'ss_test_submissions', 'ss_admission_requests']; // v90: ss_staff joins the pull (the staff list mirrors the server); v119: ss_classes joins it too // tt: ss_timetable joins it too (SQL 55) // v191: online tests & submissions join pull (SQL 72)
     var gets = [sbRest('GET', 'ss_schools?select=*&id=eq.' + encodeURIComponent(sid), token)];
     tables.forEach(function (t) { gets.push(sbFetchAllPages(t, '*', sid, token)); });
     return Promise.all(gets).then(function (res) {
@@ -6982,6 +7015,7 @@ function mapCloudStudentPayload(p) {
   // (dashboard, profile, homework, notices) read `db`, so the slice
   // mirrors the local db shape exactly — only the student's own rows.
   var d = emptyDb({ name: (p.school && p.school.name) || '', city: (p.school && p.school.city) || '', principal: '', phone: '', email: '', session: '2025–26', address: '' }, []);
+  if (p.school && p.school.id) d.cloudSchoolId = p.school.id; // v191: cross-device online test sync
   var stuMap = {};
   var stu = sbRowToStudent(p.student || {});
   if (p.student && p.student.id) { stuMap[p.student.id] = stu.id; stu.srvId = p.student.id; } // v142: photo re-mint needs the server id
@@ -7303,6 +7337,7 @@ function mapCloudTeacherPayload(p) {
   // Mapped students and exams carry srvId (the server uuid) so the
   // write RPCs can address them; local-only rows have no srvId.
   var d = emptyDb({ name: (p.school && p.school.name) || '', city: (p.school && p.school.city) || '', principal: '', phone: '', email: '', session: '2025–26', address: '' }, []);
+  if (p.school && p.school.id) d.cloudSchoolId = p.school.id; // v191: cross-device online test sync
   // The server already filters by the teacher's classes; the mapper
   // re-checks it, so a stray row in the payload can never leak a student
   // from another class into the teacher's slice.
@@ -7456,6 +7491,7 @@ function mapCloudStaffPayload(p) {
   var data = (p.data && typeof p.data === 'object') ? p.data : {};
   var role = (p.staff && p.staff.role) || 'staff';
   var d = emptyDb({ name: (p.school && p.school.name) || '', city: (p.school && p.school.city) || '', principal: '', phone: '', email: '', session: '2025–26', address: '' }, []);
+  if (p.school && p.school.id) d.cloudSchoolId = p.school.id; // v191: cross-device online test sync
   var stuMap = {};
   d.students = (data.students || []).map(function (row) { var s = sbRowToStudent(row); if (row.id) { stuMap[row.id] = s.id; s.srvId = row.id; } return s; });
   d.teachers = (data.teachers || []).map(function (row) { return { id: row.local_id || ('srv-' + row.id), name: row.name || '', subject: row.subject || '', cls: row.cls || '', classes: Array.isArray(row.classes) ? row.classes.slice() : [], deleted: !!row.deleted }; });
