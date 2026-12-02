@@ -136,6 +136,20 @@ label{font-size:13.5px;font-weight:600;color:var(--text-2);display:block;margin-
 .stat .chg{font-size:11.5px;font-weight:600;margin-top:2px}
 .chg.up{color:var(--green)} .chg.down{color:var(--red)}
 
+/* ---------- skeleton loading (v186 Batch 2, M-3) ----------
+   House rule: never render "0" before the fetch — render "—" or a
+   skeleton until the first load resolves. Opacity pulse only (GPU),
+   so it stays cheap on low-end phones; the global reduced-motion
+   block below collapses it to a static bar. */
+.skeleton{display:inline-block;min-width:56px;border-radius:6px;background:rgba(100,116,139,.25);color:transparent!important;animation:skPulse 1.2s ease-in-out infinite}
+.skeleton.sk-line{height:1.05em;vertical-align:middle}
+.skeleton.sk-block{display:block;min-width:0}
+.skeleton.sk-h-96{height:96px}
+.skeleton.sk-h-120{height:120px}
+.skeleton.sk-h-140{height:140px}
+.skeleton.sk-h-180{height:180px}
+@keyframes skPulse{0%,100%{opacity:.45}50%{opacity:1}}
+
 /* Bento cards + grids */
 .grid2{display:grid;grid-template-columns:1.15fr .85fr;gap:16px;margin-bottom:18px}
 .grid2e{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:18px}
@@ -852,17 +866,5 @@ html,body,.app,.main{overflow-x:hidden;max-width:100%}
 .ai-mini-stat{padding:12px 14px}
 .ai-mini-stat .val{font-size:19px;overflow-wrap:anywhere}
 
-/* v185 Q-7: sync chip — a real class (was inline cssText in app.js).
-   Amber while changes wait, green when backed up, red on failure.
-   Tappable: opens Settings → Sync details. Dark variants keep the same
-   amber/green/red meaning on the dark topbar. On phones the label is
-   capped with an ellipsis (full text stays in the title attribute). */
-.sync-chip{font-size:12px;padding:4px 10px;border-radius:999px;border:1px solid #FCD34D;background:#FEF3C7;color:#92400E;white-space:nowrap;cursor:pointer;font-family:inherit;flex:none}
-.sync-chip.ok{background:#DCFCE7;color:#166534;border-color:#86EFAC}
-.sync-chip.fail{background:#FEE2E2;color:#991B1B;border-color:#FCA5A5}
-[data-theme="dark"] .sync-chip{background:#451A03;color:#FDE68A;border-color:#92400E}
-[data-theme="dark"] .sync-chip.ok{background:#052E16;color:#BBF7D0;border-color:#166534}
-[data-theme="dark"] .sync-chip.fail{background:#450A0A;color:#FECACA;border-color:#7F1D1D}
-@media (max-width:760px){
-  .sync-chip{max-width:118px;overflow:hidden;text-overflow:ellipsis}
-}
+/* v186: topbar sync chip removed — sync status + Sync now live in
+   Settings → Server Backup only. */

@@ -381,14 +381,54 @@ function downloadCSV(filename, rows) {
   document.body.appendChild(a); a.click();
   setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
-function openModal(html, wide) { $('modalRoot').innerHTML = '<div class="modal-back" onclick="if(event.target===this)closeModal()"><div class="modal' + (wide ? ' wide' : '') + '">' + html + '</div></div>'; }
+// v186 Batch 2 (D14): Escape closes the open modal, Tab is trapped inside
+// it. The harness fake DOM returns a fresh element stub per getElementById,
+// so modal-open state is tracked in this flag — never read back from the
+// DOM — which also keeps the real app honest (no DOM sniffing).
+var modalOpen = false;
+function openModal(html, wide) { $('modalRoot').innerHTML = '<div class="modal-back" onclick="if(event.target===this)closeModal()"><div class="modal' + (wide ? ' wide' : '') + '">' + html + '</div></div>'; modalOpen = true; }
 function closeModal() {
   $('modalRoot').innerHTML = '';
+  modalOpen = false;
   stopPhotoWatch();
   // v152 (Bug B): closing the modal abandons the in-progress form,
   // including a picked-but-unsaved photo — drop it, or the re-mint
   // guard (sbHasPendingFile) would stay stuck on a dead pick.
   pendingPhoto = null;
+}
+function isModalOpen() { return modalOpen; }
+function onModalKeydown(e) {
+  if (!modalOpen || !e) return;
+  var k = e.key || '';
+  if (k === 'Escape' || k === 'Esc') {
+    if (typeof e.preventDefault === 'function') { try { e.preventDefault(); } catch (e2) {} }
+    closeModal();
+    return;
+  }
+  if (k !== 'Tab') return;
+  // Focus trap: cycle Tab / Shift+Tab among the modal's focusable
+  // controls. Degrades silently when the DOM cannot enumerate them
+  // (the harness fake DOM) — the trap must never break the modal.
+  try {
+    var root = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('modalRoot') : null;
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    var els = root.querySelectorAll('button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])');
+    if (!els || !els.length) return;
+    var focusables = [];
+    for (var i = 0; i < els.length; i++) { if (!els[i].disabled) focusables.push(els[i]); }
+    if (!focusables.length) return;
+    var active = (typeof document !== 'undefined') ? document.activeElement : null;
+    var idx = -1;
+    for (var j = 0; j < focusables.length; j++) { if (focusables[j] === active) { idx = j; break; } }
+    if (e.shiftKey) {
+      if (idx <= 0) { if (typeof e.preventDefault === 'function') e.preventDefault(); focusables[focusables.length - 1].focus(); }
+    } else if (idx === -1 || idx === focusables.length - 1) {
+      if (typeof e.preventDefault === 'function') e.preventDefault(); focusables[0].focus();
+    }
+  } catch (e3) { /* trap must never break the modal */ }
+}
+if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function' && typeof window !== 'undefined' && !window.__ssModalKeysBound) {
+  try { document.addEventListener('keydown', onModalKeydown); window.__ssModalKeysBound = true; } catch (e4) {}
 }
 var confirmCb = null;
 function confirmModal(msg, cb) {
@@ -1316,14 +1356,18 @@ function removeHoliday(holId) {
   // v100: un-declare a holiday — by id from the holidays card, or the
   // viewed class-day when called from the toolbar with no id. School
   // role only, like marking.
+  // v186 Batch 2: destructive — confirm first (same pattern as
+  // deleteFeeRecord), so a stray tap never deletes a holiday.
   if (state.role !== 'school') { toast(t('tNotAllowed')); return; }
   var hol = holId ? (db.holidays || []).find(function (h) { return h.id === holId; }) : holidayFor(state.attDate, state.attCls);
   if (!hol) return;
-  db.holidays = (db.holidays || []).filter(function (h) { return h.id !== hol.id; });
-  logAudit('Holiday removed', 'Class ' + hol.cls + ' • ' + hol.date);
-  saveDB(db);
-  toast('✓ ' + t('tHolidayRemoved') + ' — Class ' + hol.cls + ' (' + hol.date + ').');
-  renderPage();
+  confirmModal(t('delHolidayMsg') + ' — Class ' + hol.cls + ' (' + hol.date + ')?', function () {
+    db.holidays = (db.holidays || []).filter(function (h) { return h.id !== hol.id; });
+    logAudit('Holiday removed', 'Class ' + hol.cls + ' • ' + hol.date);
+    saveDB(db);
+    toast('✓ ' + t('tHolidayRemoved') + ' — Class ' + hol.cls + ' (' + hol.date + ').');
+    renderPage();
+  });
 }
 function holidaysCard100(cls) {
   // v100: the class's holidays, newest first, with a remove button each
@@ -1340,6 +1384,8 @@ function feesPage() {
   if (state.collectStudent) return collectFeePage(state.collectStudent);
   if (state.feeStudent) return studentFeeProfile(state.feeStudent);
   var ft = feeTotals(), f = state.feeFilter, ty = state.feeType;
+  var loadingFee = sbFirstLoadPending; // v186 Batch 2 (M-3): no fee figures before the first sync — skeleton values, "—" header
+  var skVal = '<span class="skeleton sk-line">&nbsp;</span>';
   var list = feeFiltered();
   var bt = feeTypeTotals();
   var btRows = Object.keys(bt).sort(function (a, b) { return (bt[b].collected + bt[b].pending) - (bt[a].collected + bt[a].pending); }).map(function (ty2) {
@@ -1357,7 +1403,7 @@ function feesPage() {
       '<td>' + receiptCellForRecord(r) + '</td>' +
       '<td>' + (r.status === 'Pending' ? (state.role === 'principal' ? '<span class="muted">—</span>' : state.role === 'accountant' ? '<button class="btn green sm" onclick="openCollectFee(\'' + r.studentId + '\',\'' + r.id + '\')">' + t('collectBtn') + '</button> ' + waReminderBtn(r.id, r.studentId) : '<button class="btn green sm" onclick="openCollectFee(\'' + r.studentId + '\',\'' + r.id + '\')">' + t('collectBtn') + '</button> ' + waReminderBtn(r.id, r.studentId) + ' <button class="btn ghost sm" onclick="openEditFee(\'' + r.id + '\')">' + t('editBtn') + '</button> <button class="btn danger sm" onclick="deleteFeeRecord(\'' + r.id + '\')">' + t('deleteBtn') + '</button>') : '<span class="muted">—</span>') + '</td></tr>'; // v88: a principal sees the fee list read-only — no Collect/Delete/WhatsApp; v92: an accountant collects + reminds but never deletes (deleteFeeRecord refuses non-school anyway)
   }).join('');
-  return '<div class="page-head"><div><h2>' + t('fees') + '</h2><p>' + t('collectedW') + ' ' + inr(ft.collected) + ' • ' + t('pendingW') + ' ' + inr(ft.pending) + ' (' + feeRangeLabel() + ')</p></div>' +
+  return '<div class="page-head"><div><h2>' + t('fees') + '</h2><p>' + (loadingFee ? t('collectedW') + ' — • ' + t('pendingW') + ' — (' + feeRangeLabel() + ')' : t('collectedW') + ' ' + inr(ft.collected) + ' • ' + t('pendingW') + ' ' + inr(ft.pending) + ' (' + feeRangeLabel() + ')') + '</p></div>' +
     '<div class="toolbar"><div class="pill-tabs">' + ['All', 'Pending', 'Collected'].map(function (x) {
       return '<button class="' + (f === x ? 'on' : '') + '" onclick="state.feeFilter=\'' + x + '\';state.feeLimit=120;renderPage()">' + (x === 'All' ? t('allW') : x === 'Pending' ? t('pendingW') : t('collectedW')) + '</button>';
     }).join('') + '</div>' +
@@ -1365,14 +1411,14 @@ function feesPage() {
     '<input id="feeSearchInput" placeholder="' + t('searchFee') + '" value="' + esc(state.feeSearch) + '" oninput="state.feeSearch=this.value;filterFees(this.value)" class="minw-200">' +
     '<button class="btn ghost" onclick="printFeeList()">🖨 ' + t('printList') + '</button></div></div>' +
     '<div class="stats">' +
-    statCard('💰', 'orange', t('feeCollected'), ft.collected, '', 'up', { prefix: '₹' }) +
-    statCard('⏰', 'red', t('pendingFee'), ft.pending, '', 'down', { prefix: '₹' }) +
+    statCard('💰', 'orange', t('feeCollected'), loadingFee ? skVal : ft.collected, '', 'up', { prefix: '₹' }) +
+    statCard('⏰', 'red', t('pendingFee'), loadingFee ? skVal : ft.pending, '', 'down', { prefix: '₹' }) +
     '</div>' +
     '<div class="card"><h3>' + t('feeByType') + '</h3><p class="card-sub">' + t('feeByTypeSub') + '</p><div class="type-rows">' + (btRows || '<div class="empty">' + t('tNoFeeRecs') + '</div>') + '</div></div>' +
     '<div class="card"><h3>' + t('feeTrend') + '</h3><p class="card-sub">' + feeRangeLabel() + ' (' + t('collectedW') + ' / ' + t('pendingW') + ')</p><div class="chart-box">' + barChartSVG(feeChartData()) + '</div><p class="muted mt-8"><span style="color:' + BLUE + '">■</span> ' + t('collectedW') + ' &nbsp; <span style="color:' + ORANGE + '">■</span> ' + t('pendingW') + '</p></div>' +
     '<div class="card"><div class="tbl-wrap fee-list-tbl"><table><thead><tr><th>' + t('thStudent') + '</th><th>' + t('thEnr') + '</th><th>' + t('thClass') + '</th><th>' + t('thMonth') + '</th><th>' + t('thType') + '</th><th>' + t('thAmount') + '</th><th>' + t('thDate') + '</th><th>' + t('thStatus') + '</th><th>' + t('thReceipt') + '</th><th>' + t('thAction') + '</th></tr></thead><tbody id="feeBody">' +
-    (rows || '<tr><td colspan="10"><div class="empty">' + t('tNoMatch') + '</div></td></tr>') + '<tr id="feeNoMatch" style="display:none"><td colspan="10"><div class="empty">' + t('tNoMatch') + '</div></td></tr></tbody></table></div>' +
-    '<p class="muted mt-10" id="feeCount">' + t('showingRec') + ' ' + shown + ' ' + t('ofRec') + ' ' + list.length + ' ' + t('recordsWord') + '</p>' +
+    (loadingFee ? '<tr><td colspan="10"><div class="skeleton sk-block sk-h-96">&nbsp;</div></td></tr>' : (rows || '<tr><td colspan="10"><div class="empty">' + t('tNoMatch') + '</div></td></tr>')) + '<tr id="feeNoMatch" style="display:none"><td colspan="10"><div class="empty">' + t('tNoMatch') + '</div></td></tr></tbody></table></div>' +
+    '<p class="muted mt-10" id="feeCount">' + (loadingFee ? '— ' + t('recordsWord') : t('showingRec') + ' ' + shown + ' ' + t('ofRec') + ' ' + list.length + ' ' + t('recordsWord')) + '</p>' +
     (list.length > shown ? '<div class="mt-10"><button class="btn ghost" onclick="state.feeLimit=(state.feeLimit||120)+120;renderPage()">' + t('loadMore') + '</button></div>' : '') + '</div>' +
     (state.role === 'school' ? feeFormCard() + feeStructureCard() : ''); // v88: the fee-entry + fee-structure cards are school-only — a principal never sees them; v92: an accountant never sees them either
 }

@@ -146,7 +146,7 @@ function openCertModal(sid) {
   }
   var s = (db.students || []).find(function (x) { return x.id === sid; });
   if (!s) return;
-  var hi = state.lang === 'hi';
+  var hi = langIsHi(); // v186 Batch 2: was state.lang (never assigned in production)
   var sum = typeof feeSummaryFor === 'function' ? feeSummaryFor(s.id) : null;
   var defaultDues = (sum && sum.pending > 0)
     ? ('Pending Rs. ' + sum.pending)

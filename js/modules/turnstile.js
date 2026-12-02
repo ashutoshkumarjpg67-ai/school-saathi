@@ -289,7 +289,7 @@ function initDisplayPrefs() {
   applyFontScale(getFontScale());
 }
 function sbDisplayPrefsCard() {
-  var hi = typeof state !== 'undefined' && state.lang === 'hi';
+  var hi = langIsHi(); // v186 Batch 2: was state.lang (never assigned in production)
   var dark = false;
   try { dark = localStorage.getItem('schoolSaathiTheme') === 'dark'; } catch (e) {}
   var contrast = getContrastMode();

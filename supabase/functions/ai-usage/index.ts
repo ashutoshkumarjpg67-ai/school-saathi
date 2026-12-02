@@ -2,6 +2,7 @@
 
 import { resolveAuthContext, createServiceClient } from '../_shared/auth.ts';
 import { allowedDocLevelsForRole } from '../_shared/rag.ts';
+import { mergeApprovals, PENDING_APPROVALS_LIMIT, RECENT_APPROVALS_LIMIT, type ApprovalRow } from '../_shared/approvals.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -43,16 +44,24 @@ Deno.serve(async (req: Request) => {
   const isAdmin = auth.role === 'school' || auth.role === 'principal' || auth.role === 'superadmin';
   const allowedLevels = allowedDocLevelsForRole(auth.role);
 
-  const [usageR, convR, apprR, taskR, docR] = await Promise.all([
+  const [usageR, convR, apprPendR, apprRecentR, taskR, docR] = await Promise.all([
     admin.from('ss_ai_usage_logs').select('est_cost_usd, tokens_in, tokens_out, latency_ms, created_at')
       .eq('school_id', auth.schoolId).gte('created_at', monthStart)
       .order('created_at', { ascending: false }),
     admin.from('ss_ai_conversations').select('id, title, active_agent, updated_at')
       .eq('school_id', auth.schoolId).eq('actor_id', auth.actorId)
       .order('updated_at', { ascending: false }).limit(20),
+    // v186 Batch 2: pending approvals are fetched separately (limit 100)
+    // so an older pending row can never be pushed out of the window by
+    // newer decided rows — the 1 Dec live verification found exactly
+    // that loss (row 26+ vanished, UI counted 0 pending).
     isAdmin
       ? admin.from('ss_ai_action_approvals').select('id, agent_name, action_type, target_table, preview_summary, status, created_at')
-          .eq('school_id', auth.schoolId).order('created_at', { ascending: false }).limit(25)
+          .eq('school_id', auth.schoolId).eq('status', 'pending').order('created_at', { ascending: false }).limit(PENDING_APPROVALS_LIMIT)
+      : Promise.resolve({ data: [] }),
+    isAdmin
+      ? admin.from('ss_ai_action_approvals').select('id, agent_name, action_type, target_table, preview_summary, status, created_at')
+          .eq('school_id', auth.schoolId).order('created_at', { ascending: false }).limit(RECENT_APPROVALS_LIMIT)
       : Promise.resolve({ data: [] }),
     isAdmin
       ? admin.from('ss_ai_tasks').select('id, title, priority, status, due_date, created_by_agent')
@@ -93,7 +102,10 @@ Deno.serve(async (req: Request) => {
       avgLatencyMs,
     },
     conversations: convR.data || [],
-    approvals: apprR.data || [],
+    approvals: mergeApprovals(
+      ((apprPendR.data || []) as ApprovalRow[]),
+      ((apprRecentR.data || []) as ApprovalRow[]),
+    ),
     tasks: taskR.data || [],
     documents: docR.data || [],
   });

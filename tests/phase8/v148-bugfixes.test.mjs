@@ -104,16 +104,16 @@ function disarm(app) {
 }
 
 describe('v154 version markers', () => {
-  it('APP_VERSION, version.json and package.json are all 185', () => {
+  it('APP_VERSION, version.json and package.json are all 186', () => {
     const app = createAppContext();
-    assert.equal(app.get('APP_VERSION'), 185);
-    assert.equal(VERSION_JSON.version, 185);
-    assert.equal(PACKAGE_JSON.version, '185.0.0');
+    assert.equal(app.get('APP_VERSION'), 186);
+    assert.equal(VERSION_JSON.version, 186);
+    assert.equal(PACKAGE_JSON.version, '186.0.0');
   });
 
-  it('sw.js cache is school-saathi-v185 with ?v=153 assets', () => {
-    assert.match(SW_SRC, /CACHE_NAME = 'school-saathi-v185'/);
-    assert.ok(SW_SRC.includes('app.js?v=185'), 'app.js?v=185 missing from sw.js precache');
+  it('sw.js cache is school-saathi-v186 with ?v=153 assets', () => {
+    assert.match(SW_SRC, /CACHE_NAME = 'school-saathi-v186'/);
+    assert.ok(SW_SRC.includes('app.js?v=186'), 'app.js?v=186 missing from sw.js precache');
   });
 });
 
@@ -165,7 +165,10 @@ describe('bug 2 — dashboard shows loading, never 0s, on first login', () => {
     assert.equal(loading, true);
     const html = app.run('schoolDashboard()');
     assert.ok(html.includes(app.run(`t('loading')`)), 'dashboard must show Loading while the first sync runs');
-    assert.ok(!html.includes('class="stats"'), 'dashboard must not render 0 stats while loading');
+    // v186 Batch 2 (M-3): the stats container stays, but its tiles are
+    // skeletons — no stat value (and no false 0) renders before the sync.
+    assert.ok(html.includes('skeleton'), 'dashboard must show skeleton tiles while loading');
+    assert.ok(!html.includes('>0<'), 'dashboard must not render a false 0 while loading');
     // The first cycle settling (any terminal status) clears the flag.
     app.run(`sbSetStatus('synced')`);
     assert.equal(app.get('sbFirstLoadPending'), false);
