@@ -1,4 +1,6 @@
 User-agent: *
 Allow: /
+Disallow: /scripts/
+Disallow: /tests/
 
-Sitemap: https://ashutoshkumarjpg67-ai.github.io/school-saathi/sitemap.xml
+Sitemap: https://school-saathi.pages.dev/sitemap.xml
