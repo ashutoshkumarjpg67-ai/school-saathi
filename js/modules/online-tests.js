@@ -27,7 +27,7 @@ function otCallSyncFn(payload) {
     if (typeof sbIsOnline === 'function' && !sbIsOnline()) return Promise.resolve({ ok: false });
     return fetch(SB_URL + '/functions/v1/online-tests-sync', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'apikey': (typeof SB_KEY !== 'undefined' ? SB_KEY : '') },
+      headers: { 'Content-Type': 'application/json', 'apikey': (typeof SB_ANON_KEY !== 'undefined' ? SB_ANON_KEY : '') },
       body: JSON.stringify(payload)
     }).then(function (r) { return r.json(); }).catch(function () { return { ok: false }; });
   } catch (e) { return Promise.resolve({ ok: false }); }

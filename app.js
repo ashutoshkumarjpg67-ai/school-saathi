@@ -35,7 +35,7 @@
 'use strict';
 
 /* ================= constants ================= */
-var APP_VERSION = 193;
+var APP_VERSION = 194;
 var DB_KEY = 'schoolSaathiDBv1';
 var SESSION_KEY = 'schoolSaathiSession';
 var SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // Phase 1 (CR-1/H-1): absolute max age of a local session — 30 days from the interactive login.
@@ -1221,7 +1221,7 @@ function superApproveSchool(schoolId, approve) {
     if (!tok || tok === SB_ANON_KEY) { toast('Please log in again.'); return; }
     return fetch(SB_URL + '/functions/v1/admin-approve-school', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok, 'apikey': SB_KEY },
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok, 'apikey': SB_ANON_KEY },
       body: JSON.stringify({ school_id: schoolId, approved: !!approve })
     }).then(function (r) { return r.json(); }).then(function (res) {
       if (!res || !res.ok) { toast('Failed: ' + ((res && res.error) || 'error')); return; }
