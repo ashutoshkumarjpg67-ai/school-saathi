@@ -46,8 +46,8 @@ function examsPage() {
   return '<div class="page-head"><div><h2>' + t('exams') + '</h2><p>' + esc(ex.name) + ' • ' + esc(ex.cls) + ' • ' + esc(ex.subject) + ' • ' + esc(ex.date) + '</p></div>' +
     '<div class="toolbar"><select onchange="state.examId=this.value;renderPage()">' + opts + '</select>' +
     (state.role === 'principal' ? '' : '<button class="btn" onclick="examForm()">+ ' + t('createExam') + '</button>' +
-    '<button class="btn" onclick="editExam(\'' + ex.id + '\')">✎ ' + t('editExam') + '</button>' +
-    (state.role === 'school' ? '<button class="btn danger" onclick="deleteExam(\'' + ex.id + '\')">🗑 ' + t('deleteExam') + '</button>' : '') +
+    '<button class="btn" onclick="editExam(\'' + ex.id + '\')">' + icon('edit') + ' ' + t('editExam') + '</button>' +
+    (state.role === 'school' ? '<button class="btn danger" onclick="deleteExam(\'' + ex.id + '\')">' + icon('trash') + ' ' + t('deleteExam') + '</button>' : '') +
     '<button class="btn green" onclick="saveMarks(\'' + ex.id + '\')">✓ ' + t('saveMarks') + '</button>') + '</div></div>' + // v88: a principal sees the exam picker + marks table only — no Create/Edit/Delete/Save
     '<div class="card"><div class="head-row"><div><h3>' + (state.role === 'principal' ? t('results') : t('enterMarks')) + '</h3><p class="card-sub">' + (n ? t('classAvg') + ': ' + Math.round(avg / n / ex.total * 100) + '% (' + n + ' ' + t('studentsMarked') + ')' : t('tNoMarks')) + '</p></div></div>' + // v88b: for a principal the card is "Results", not "Enter Marks"
     '<div class="tbl-wrap"><table><thead><tr><th>' + t('thStudent') + '</th><th>' + t('thRoll') + '</th><th>' + t('thMarks') + '</th><th>' + t('thResult') + '</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' + bulkMarksCard100(ex) + deletedExamsSection();
@@ -121,7 +121,7 @@ function saveMarks(examId) {
     });
   };
   var doneToast = function () {
-    if (bad.length) toast(t('tNotSaved') + ': ' + bad.join(', ') + ' — ' + t('tCheckMarks') + ' (max ' + ex.total + ').');
+    if (bad.length) toast(t('tNotSaved') + ': ' + bad.join(', ') + ' — ' + t('tCheckMarks') + ' (max ' + ex.total + ').', 'err');
     else if (saved) toast('✓ ' + t('tMarksSaved') + ' ' + saved + ' ' + t(saved === 1 ? 'tStudentWord' : 'tStudentsWord') + '.');
     else if (removed) toast('✓ ' + t('tMarksRemoved') + ' ' + removed + ' ' + t(removed === 1 ? 'tStudentWord' : 'tStudentsWord') + '.');
     else toast(t('tNoChanges'));
@@ -133,17 +133,17 @@ function saveMarks(examId) {
   var mkToken98 = state.cloudTeacherToken || state.cloudStaffToken;
   var mkFn98 = state.cloudTeacherToken ? sbTeacherSetMarks : sbStaffSetMarks;
   if (mkToken98) {
-    if (!ex.srvId) { toast(t('tNotSaved')); return; }
+    if (!ex.srvId) { toast(t('tNotSaved'), 'err'); return; }
     var serverMarks = [];
     for (var ci = 0; ci < changes.length; ci++) {
       var cst = db.students.find(function (x) { return x.id === changes[ci].studentId; });
-      if (!cst || !cst.srvId) { toast(t('tNotSaved')); return; }
+      if (!cst || !cst.srvId) { toast(t('tNotSaved'), 'err'); return; }
       serverMarks.push({ student_id: cst.srvId, marks: changes[ci].marks });
     }
     mkFn98(mkToken98, ex.srvId, serverMarks).then(function (res) {
       if (!res || !res.ok) {
         if (res && res.error === 'bad_token') { toast(t('tCloudSessionExpired')); logout(); return; }
-        toast(t('tNotSaved'));
+        toast(t('tNotSaved'), 'err');
         return;
       }
       applyChanges(changes);
@@ -281,7 +281,7 @@ function saveExam(e) {
   var subject = $('fExSub') ? $('fExSub').value : '';
   var date = $('fExDate') ? $('fExDate').value : '';
   var total = $('fExTotal') ? parseInt($('fExTotal').value, 10) : 0;
-  if (!name || !cls || !date || !total || total < 1) { toast(t('tExamInvalid')); return false; }
+  if (!name || !cls || !date || !total || total < 1) { toast(t('tExamInvalid'), 'err'); return false; }
   // v37: a teacher creates exams only for their own assigned classes.
   if (state.role === 'teacher' && teacherClasses().indexOf(cls) === -1) { toast(t('tNotAllowed')); return false; }
   if (state.editExamId) {
@@ -406,7 +406,7 @@ function homeworkPage() {
     // v124: Edit/Delete buttons — school + own-class teacher/staff only;
     // a student, parent or principal never gets them.
     var canEdit124 = !isStudent && !isParent && state.role !== 'principal' && ((isTeacher || isStaff) ? roleClasses().indexOf(h.cls) !== -1 : true);
-    var btns124 = canEdit124 ? '<button class="btn" onclick="editHomework(\'' + h.id + '\')">✎ ' + t('editHomework') + '</button><button class="btn danger" onclick="deleteHomework(\'' + h.id + '\')">🗑 ' + t('deleteHomework') + '</button>' : '';
+    var btns124 = canEdit124 ? '<button class="btn" onclick="editHomework(\'' + h.id + '\')">' + icon('edit') + ' ' + t('editHomework') + '</button><button class="btn danger" onclick="deleteHomework(\'' + h.id + '\')">' + icon('trash') + ' ' + t('deleteHomework') + '</button>' : '';
     var box = isStudent
       ? '<input type="checkbox" ' + (done ? 'checked' : '') + ' onchange="toggleHw(\'' + h.id + '\', this.checked)" aria-label="Mark done">'
       : '';
@@ -497,7 +497,7 @@ function saveHomework(e, editId) {
     hwFn98(hwToken98, hw.cls, hw.subject, hw.title, hw.due, hw.id).then(function (res) {
       if (!res || !res.ok) {
         if (res && res.error === 'bad_token') { toast(t('tCloudSessionExpired')); logout(); return; }
-        toast(t('tNotSaved'));
+        toast(t('tNotSaved'), 'err');
         return;
       }
       db.homework.unshift(hw);
@@ -594,7 +594,7 @@ function timetablePage() {
       if (e) {
         var tone = (typeof ttSubjectTone === 'function') ? ttSubjectTone(e.subject) : 'tt-c0';
         cells += '<td><div class="tt-pill ' + tone + '"><b>' + esc(e.subject) + '</b>' + (e.teacher ? '<br><span class="muted">' + esc(e.teacher) + '</span>' : '') +
-          (canEdit ? '<br><button class="btn ghost sm" onclick="editTimetable(\'' + e.id + '\')">✎</button> <button class="btn ghost sm" onclick="deleteTimetable(\'' + e.id + '\')">🗑</button>' : '') + '</div></td>';
+          (canEdit ? '<br><button class="btn ghost sm" onclick="editTimetable(\'' + e.id + '\')">' + icon('edit') + '</button> <button class="btn ghost sm" onclick="deleteTimetable(\'' + e.id + '\')">' + icon('trash') + '</button>' : '') + '</div></td>';
       } else {
         cells += '<td>' + (canEdit ? '<button class="btn ghost sm" onclick="timetableForm(null, \'' + esc(cls) + '\', ' + d + ', ' + p + ')">+</button>' : '—') + '</td>';
       }
@@ -641,7 +641,7 @@ function saveTimetable(e, editId) {
   if ((state.role === 'teacher' || state.role === 'staff') && roleClasses().indexOf(cls) === -1) { toast(t('tNotAllowed')); return false; }
   var day = parseInt($('fTtDay').value, 10);
   var period = parseInt($('fTtPeriod').value, 10);
-  if (TT_DAYS.indexOf(day) === -1 || period < 1 || period > TT_PERIODS) { toast(t('tNotSaved')); return false; }
+  if (TT_DAYS.indexOf(day) === -1 || period < 1 || period > TT_PERIODS) { toast(t('tNotSaved'), 'err'); return false; }
   if (timetableSlotTaken(cls, day, period, editId || null)) { toast(t('tTtSlotTaken')); return false; }
   var subject = $('fTtSub').value;
   var teacher = $('fTtTeacher').value;
@@ -687,7 +687,7 @@ function noticesPage() {
   var canEdit126 = state.role === 'school';
   var items = db.notices.map(function (n) {
     return '<div class="notice"><b>' + esc(n.title) + '</b><span>' + esc(n.date) + '</span><p>' + esc(n.body) + '</p>' +
-      (canEdit126 ? '<button class="btn" onclick="editNotice(\'' + n.id + '\')">✎ ' + t('editNotice') + '</button><button class="btn danger" onclick="deleteNotice(\'' + n.id + '\')">🗑 ' + t('deleteNotice') + '</button>' : '') + '</div>';
+      (canEdit126 ? '<button class="btn" onclick="editNotice(\'' + n.id + '\')">' + icon('edit') + ' ' + t('editNotice') + '</button><button class="btn danger" onclick="deleteNotice(\'' + n.id + '\')">' + icon('trash') + ' ' + t('deleteNotice') + '</button>' : '') + '</div>';
   }).join('');
   // v96 (cons fix): an empty notices list showed a blank card with no
   // message — now it says so, so a school admin never wonders whether
@@ -851,16 +851,16 @@ function reportCardCard() {
     '<select id="rcStuSel" aria-label="Student" onchange="state.rcStudent=this.value;renderPage()" ' + (examName ? '' : 'disabled') + '>' + stuOpts + '</select></div>';
   if (cls && !examNames.length) body += '<p class="muted">' + esc(t('rcNoExams')) + '</p>';
   else if (cls && !roster.length) body += '<p class="muted">' + esc(t('rcNoStudents')) + '</p>';
-  else if (rc) body += '<div class="tbl-wrap">' + reportCardTableHTML(rc) + '</div><div class="actions"><button class="btn" onclick="printReportCard(' + jsAttr(stu.id) + ', ' + jsAttr(examName) + ')">🖨 ' + t('rcPrint') + '</button></div>';
+  else if (rc) body += '<div class="tbl-wrap">' + reportCardTableHTML(rc) + '</div><div class="actions"><button class="btn" onclick="printReportCard(' + jsAttr(stu.id) + ', ' + jsAttr(examName) + ')">' + icon('printer') + ' ' + t('rcPrint') + '</button></div>';
   else if (cls) body += '<p class="muted">' + esc(t('rcNoCard')) + '</p>';
   return '<div class="card"><h3>📄 ' + t('rcTitle') + '</h3><p class="card-sub">' + t('rcSub') + '</p>' + body + '</div>';
 }
 function reportsPage() {
   return '<div class="page-head"><div><h2>' + t('reports') + '</h2><p>' + t('subReports') + ' — ' + esc(db.profile.name) + '</p></div></div>' +
   '<div class="grid2e">' +
-  '<div class="card"><h3>' + t('studentsReport') + '</h3><p class="card-sub">' + t('repStudentsSub') + '</p><button class="btn" onclick="downloadReportCSV(\'students\')">⬇ ' + t('dlStudents') + '</button></div>' +
-  '<div class="card"><h3>' + t('feesReport') + '</h3><p class="card-sub">' + t('repFeesSub') + '</p><button class="btn" onclick="downloadReportCSV(\'fees\')">⬇ ' + t('dlFees') + '</button></div>' +
-  '<div class="card"><h3>' + t('attReport') + '</h3><p class="card-sub">Register — Class ' + state.attCls + ' • ' + (state.attDate || todayIST()) + '</p><button class="btn" onclick="downloadReportCSV(\'attendance\')">⬇ ' + t('dlAtt') + '</button></div>' +
+  '<div class="card"><h3>' + t('studentsReport') + '</h3><p class="card-sub">' + t('repStudentsSub') + '</p><button class="btn" onclick="downloadReportCSV(\'students\')">' + icon('download') + ' ' + t('dlStudents') + '</button></div>' +
+  '<div class="card"><h3>' + t('feesReport') + '</h3><p class="card-sub">' + t('repFeesSub') + '</p><button class="btn" onclick="downloadReportCSV(\'fees\')">' + icon('download') + ' ' + t('dlFees') + '</button></div>' +
+  '<div class="card"><h3>' + t('attReport') + '</h3><p class="card-sub">Register — Class ' + state.attCls + ' • ' + (state.attDate || todayIST()) + '</p><button class="btn" onclick="downloadReportCSV(\'attendance\')">' + icon('download') + ' ' + t('dlAtt') + '</button></div>' +
   '</div>' + reportCardCard();
 }
 function downloadReportCSV(kind) {

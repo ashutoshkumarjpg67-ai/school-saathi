@@ -213,20 +213,22 @@ describe('v185 Q-6 — topbar on phones: 40px targets, icon-only Dark', () => {
     assert.doesNotMatch(CSS, /\.hamburger\{width:38px/, 'no 38px hamburger rule survives');
     assert.equal((CSS.match(/width:44px;height:44px;font-size:19px/g) || []).length, 2, 'hamburger is 44px at base and at <=760px');
   });
-  test('Dark button is icon-only (🌙/☀️); हिंदी and Logout keep their labels', () => {
+  test('Dark button is icon-only (SVG moon/sun, v187 B-1); हिंदी and Logout keep their labels', () => {
     const INDEX_SRC = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
     assert.ok(INDEX_SRC.includes('id="themeBtn"'), 'themeBtn present');
-    assert.ok(INDEX_SRC.includes('>🌙</button>'), 'theme button ships as 🌙');
+    assert.match(INDEX_SRC, /id="themeBtn"[^>]*><svg[^>]*ic-svg/, 'theme button ships as inline SVG');
     assert.doesNotMatch(INDEX_SRC, />Dark<\/button>/, 'no text "Dark" button in the topbar');
     assert.ok(INDEX_SRC.includes('>हिंदी</button>'), 'हिंदी label kept');
     assert.ok(INDEX_SRC.includes('data-i18n="logout">Logout</button>'), 'Logout label kept');
-    assert.ok(APP_SRC.includes("btn.textContent = dark ? '☀️' : '🌙'"), 'applyTheme swaps the icon with the theme');
+    assert.ok(APP_SRC.includes("btn.innerHTML = icon(dark ? 'sun' : 'moon')"), 'applyTheme swaps the SVG icon with the theme');
     const app = appWithTopbar();
     loginSchool185(app);
     app.run(`applyTheme('dark')`);
-    assert.equal(app.run(`__els185['themeBtn'].textContent`), '☀️', 'dark mode shows ☀️');
+    assert.match(app.run(`__els185['themeBtn'].innerHTML`), /<svg[^>]*ic-svg/, 'dark mode shows an SVG icon');
+    assert.match(app.run(`__els185['themeBtn'].innerHTML`), /circle cx="12" cy="12" r="4"/, 'dark mode shows the sun');
     app.run(`applyTheme('light')`);
-    assert.equal(app.run(`__els185['themeBtn'].textContent`), '🌙', 'light mode shows 🌙');
+    assert.match(app.run(`__els185['themeBtn'].innerHTML`), /<svg[^>]*ic-svg/, 'light mode shows an SVG icon');
+    assert.match(app.run(`__els185['themeBtn'].innerHTML`), /M21 12\.8A9 9 0/, 'light mode shows the moon');
     assert.equal(app.run(`toggleTheme()`), 'dark', 'toggleTheme return value unchanged');
   });
   test('topbar still fits at 360px with no chip (v186: chip removed; CSS/layout reasoning)', () => {
@@ -369,16 +371,16 @@ describe('v185 M-6 — CSS hygiene: no dead/duplicated rules, no visual change',
 });
 
 describe('v185 version markers', () => {
-  test('APP_VERSION, version.json and package.json are all 186', () => {
+  test('APP_VERSION, version.json and package.json are all 187', () => {
     const app = createAppContext();
-    assert.equal(app.get('APP_VERSION'), 186);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8')).version, 186);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version, '186.0.0');
+    assert.equal(app.get('APP_VERSION'), 187);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8')).version, 187);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version, '187.0.0');
   });
-  test('sw.js cache is school-saathi-v186 with ?v=185 assets', () => {
+  test('sw.js cache is school-saathi-v187 with ?v=185 assets', () => {
     const SW_SRC = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-    assert.match(SW_SRC, /CACHE_NAME = 'school-saathi-v186'/);
-    assert.ok(SW_SRC.includes('app.js?v=186'), 'app.js?v=186 missing from sw.js precache');
+    assert.match(SW_SRC, /CACHE_NAME = 'school-saathi-v187'/);
+    assert.ok(SW_SRC.includes('app.js?v=187'), 'app.js?v=187 missing from sw.js precache');
   });
 });
 

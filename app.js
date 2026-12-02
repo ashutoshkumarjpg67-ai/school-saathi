@@ -35,7 +35,7 @@
 'use strict';
 
 /* ================= constants ================= */
-var APP_VERSION = 186;
+var APP_VERSION = 187;
 var DB_KEY = 'schoolSaathiDBv1';
 var SESSION_KEY = 'schoolSaathiSession';
 var SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // Phase 1 (CR-1/H-1): absolute max age of a local session — 30 days from the interactive login.
@@ -997,7 +997,7 @@ function sbSyncResolveConflict(idx, keepMine) {
   if (keepMine) {
     var act = sbSyncActive();
     var localRow = rec.localRow || sbSyncLocalRow({ table: rec.table, key: rec.key });
-    if (!act || !localRow) { toast(t('sbBackupFailed')); return; }
+    if (!act || !localRow) { toast(t('sbBackupFailed'), 'err'); return; }
     // v108: the local row becomes the kept version NOW, before the
     // queue. The pull already overwrote it with the server version;
     // without this the flush's end-of-pass re-diff sees local !=
@@ -1417,8 +1417,8 @@ function submitLinkServer(e) {
     if (r.done) toast(t('sbLinkDone'));
     else if (r.reason === 'rate-limited') toast(t('sbTooMany'));
     else if (r.reason === 'super-admin') toast(t('sbLinkSuperAdmin'));
-    else if (r.reason === 'check-failed') toast(t('sbLinkFailed'));
-    else toast(t('sbLinkFailed'));
+    else if (r.reason === 'check-failed') toast(t('sbLinkFailed'), 'err');
+    else toast(t('sbLinkFailed'), 'err');
     renderApp();
   });
   return false;
@@ -2587,7 +2587,7 @@ function sbRetryMigration(btn) {
   sbGetValidToken().then(function (tok) {
     if (!tok) { sbSetStatus(sbSessionExpired ? 'session-expired' : 'offline'); toast(t(sbSessionExpired ? 'sbStatusSessionExpired' : 'sbStatusOffline')); renderApp(); return; }
     return sbMaybeMigrate(state.user, state.sb.uid, tok, true).then(function (r) {
-      if (!r.done) { toast(t('sbBackupFailed')); renderApp(); return; }
+      if (!r.done) { toast(t('sbBackupFailed'), 'err'); renderApp(); return; }
       // v44: the migration only covers the upload pass — it never
       // flushes the outbox, so a queued entry could still be failing
       // (live: the students 409) while this toast claimed success.
@@ -2599,7 +2599,7 @@ function sbRetryMigration(btn) {
         renderApp();
       });
     });
-  }).catch(function () { toast(t('sbBackupFailed')); }).then(restoreBtn, restoreBtn);
+  }).catch(function () { toast(t('sbBackupFailed'), 'err'); }).then(restoreBtn, restoreBtn);
 }
 // v30: second-device download — the inverse of sbMaybeMigrate. A school
 // signing in on a new phone has its data on the server but an empty local
@@ -3231,10 +3231,10 @@ function sbRetryDownload(btn) {
   toast(t('sbDownloadStart'));
   sbSyncStart(state.user, state.sb.uid, null).then(function (r) {
     if (r.done) { toast(t('sbDownloadDone')); renderApp(); }
-    else if (r.reason === 'no-server-school') toast(t('sbDownloadNoServer'));
+    else if (r.reason === 'no-server-school') toast(t('sbDownloadNoServer'), 'err');
     else if (r.reason === 'offline' || r.reason === 'no-token') toast(t('sbDownloadOffline'));
-    else toast(t('sbDownloadFailed'));
-  }).catch(function () { toast(t('sbDownloadFailed')); }).then(restoreBtn, restoreBtn);
+    else toast(t('sbDownloadFailed'), 'err');
+  }).catch(function () { toast(t('sbDownloadFailed'), 'err'); }).then(restoreBtn, restoreBtn);
 }
 
 /* ================= v31: server-first sync ("Target app ki tarah") =================
@@ -5289,7 +5289,7 @@ function sbSyncFailToastOnce() {
   if (sbSyncFailToasted) return;
   try { if (typeof sbLoggingOut !== 'undefined' && sbLoggingOut) return; } catch (e) {}
   sbSyncFailToasted = true;
-  try { toast(t('sbStatusFailed')); } catch (e2) {}
+  try { toast(t('sbStatusFailed'), 'err'); } catch (e2) {}
 }
 var sbSyncCyclePending = null; // the single queued follow-up cycle, if any
 function sbSyncCycle(account, sbUid, token) {
@@ -6252,14 +6252,55 @@ function todayIST() { // IST calendar date, in ANY runtime timezone.
   return new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
 }
 var toastTimer = null;
-function toast(msg) {
-  var t = $('toast'); t.textContent = msg; t.classList.add('show');
+function toast(msg, kind) {
+  // v187 Batch 3: success/error variants. kind 'ok' → green, 'err' → red;
+  // omitted → the neutral navy toast as before. A '✓ '-prefixed message
+  // is a success by the codebase's own convention, so it takes the green
+  // variant automatically — no call-site change, and the text itself is
+  // untouched, so tests asserting toast text keep passing. The kind
+  // classes are cleared on hide (same v44 rule as the text).
+  var k = kind || (String(msg).indexOf('✓ ') === 0 ? 'ok' : '');
+  var t = $('toast'); t.textContent = msg;
+  t.classList.remove('toast-ok'); t.classList.remove('toast-err');
+  if (k === 'ok') t.classList.add('toast-ok');
+  else if (k === 'err') t.classList.add('toast-err');
+  t.classList.add('show');
   clearTimeout(toastTimer); toastTimer = setTimeout(function () {
     // v44: re-query the node (a re-render may have replaced it) and
     // clear the text when hiding, so stale text can never be read as
     // a toast still pinned on screen.
-    var el = $('toast'); if (el) { el.classList.remove('show'); el.textContent = ''; }
+    var el = $('toast'); if (el) { el.classList.remove('show'); el.classList.remove('toast-ok'); el.classList.remove('toast-err'); el.textContent = ''; }
   }, 2600);
+}
+/* v187 Batch 3 (M-5): table scroll affordance — mark each .tbl-wrap that
+   can still scroll right so CSS can show the right-edge fade; refreshed
+   on scroll/resize (listeners bound once below). sbTableHint is a pure
+   function of the element's own scroll metrics, so it is unit-testable
+   with a stub element. Degrades silently when the DOM cannot enumerate
+   tables (harness fake DOM). */
+function sbTableHint(el) {
+  try {
+    if (!el || typeof el.scrollWidth !== 'number' || typeof el.clientWidth !== 'number') return;
+    var can = el.scrollWidth > el.clientWidth + 1;
+    var atEnd = (el.scrollLeft || 0) + el.clientWidth >= el.scrollWidth - 1;
+    if (el.classList && typeof el.classList.toggle === 'function') el.classList.toggle('tbl-scroll', !!(can && !atEnd));
+  } catch (e) {}
+}
+function sbTableHints(root) {
+  try {
+    var scope = root || (typeof document !== 'undefined' ? document : null);
+    if (!scope || typeof scope.querySelectorAll !== 'function') return;
+    var els = scope.querySelectorAll('.tbl-wrap');
+    if (!els || !els.length) return;
+    for (var i = 0; i < els.length; i++) sbTableHint(els[i]);
+  } catch (e2) {}
+}
+if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function' && typeof window !== 'undefined' && !window.__ssTblHintsBound) {
+  try {
+    document.addEventListener('scroll', function (e) { if (e && e.target && e.target.classList && e.target.classList.contains && e.target.classList.contains('tbl-wrap')) sbTableHint(e.target); }, true);
+    window.addEventListener('resize', function () { sbTableHints(); });
+    window.__ssTblHintsBound = true;
+  } catch (e3) {}
 }
 // Minimal loading state for async flows (L-18): disables a button and
 // swaps its label to a busy text while the work runs; call the returned
@@ -6650,7 +6691,7 @@ function togglePw(id, btn) {
   if (!el) return;
   var show = el.type === 'password';
   el.type = show ? 'text' : 'password';
-  if (btn) { btn.textContent = show ? '🙈' : '👁'; btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password'); }
+  if (btn) { btn.innerHTML = icon(show ? 'eyeoff' : 'eye'); btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password'); }
   el.focus();
 }
 function fillSchoolPicker(selId, opts) {
@@ -7867,9 +7908,10 @@ function applyTheme(mode) {
       document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     }
     var btn = $('themeBtn');
-    // v185 Q-6: icon-only theme button — 🌙 in light mode, ☀️ in dark
-    // mode (the text "Dark"/"Light" cost topbar width on phones).
-    if (btn) { btn.textContent = dark ? '☀️' : '🌙'; btn.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode'); }
+    // v187 Batch 3 (B-1): icon-only theme button — moon SVG in light mode,
+    // sun SVG in dark mode. v185 Q-6 made it icon-only with emoji; v187
+    // swaps the emoji for SVG to match the rest of the shell.
+    if (btn) { btn.innerHTML = icon(dark ? 'sun' : 'moon'); btn.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode'); }
   } catch (e) {}
   return dark ? 'dark' : 'light';
 }
@@ -7990,37 +8032,116 @@ function logoutClear() {
   toast(t('tLoggedOut'));
 }
 
+/* ================= inline SVG icon set (v187 Batch 3, B-1) =================
+   One icon set for the whole app — inline SVG, currentColor, no font, no
+   CDN, no asset fetch (offline-safe + CSP-safe; the app must stay light
+   on low-end Android). All icons share one 24x24 viewBox, 1.75px stroke,
+   round caps/joins, fill none (dots use fill currentColor). Sizing is
+   per-context in CSS (.side-nav .ic svg, .stat .ic svg, .ai-tab-ic svg,
+   .btn svg.ic-svg ...). icon(name) returns the SVG for a known name, or
+   the argument unchanged when it is not a known name — an un-migrated
+   call site keeps rendering its emoji (the B-1 fallback rule). Emoji
+   stay only inside user-generated content (notices, chat text) and the
+   brand cap; <option> text cannot hold SVG, so agent-picker options
+   keep their emoji by design. */
+var ICONS = {
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  sparkles: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
+  gradcap: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11.5V16c0 1.7 2.7 3 6 3s6-1.3 6-3v-4.5"/><path d="M22 9v5"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 3-5.5 6.5-5.5s6.5 2 6.5 5.5"/><path d="M16.5 4.6a3.5 3.5 0 0 1 0 6.8"/><path d="M17.5 14.6c2.2.7 4 2.3 4 4.9"/>',
+  userplus: '<circle cx="10" cy="8" r="4"/><path d="M2.5 21c0-3.5 3.4-5.5 7.5-5.5 1.6 0 3 .3 4.1 1"/><path d="M19 8v6M16 11h6"/>',
+  briefcase: '<rect x="2.5" y="7" width="19" height="13" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/><path d="M2.5 12.5h19"/>',
+  building: '<rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 21v-4h6v4"/><path d="M8 7h.01M12 7h.01M16 7h.01M8 11h.01M12 11h.01M16 11h.01"/>',
+  clipboard: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 13.5l2 2 4-4.5"/>',
+  checksquare: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8.5 12.5l2.5 2.5 5-5.5"/>',
+  banknote: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>',
+  filetext: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M9 13h6M9 17h6"/>',
+  book: '<path d="M2 4h6a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h7z"/>',
+  calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  megaphone: '<path d="M3 11l18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>',
+  chart: '<path d="M5 20v-8M12 20V5M19 20v-5"/><path d="M2 20h20"/>',
+  trendup: '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
+  sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+  chat: '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>',
+  shield: '<path d="M12 22s8-3.5 8-10V5l-8-3-8 3v7c0 6.5 8 10 8 10z"/><path d="M8.5 11.5l2.5 2.5 4.5-5"/>',
+  bot: '<rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 8V4M8 4h8"/><path d="M9 13h.01M15 13h.01"/><path d="M9.5 17h5"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  check: '<circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 5-5.5"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5h.01"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
+  receipt: '<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9.5 7h5M9.5 11h5"/>',
+  pause: '<circle cx="12" cy="12" r="9"/><path d="M10 9.5v5M14 9.5v5"/>',
+  xcircle: '<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>',
+  mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/>',
+  volume: '<path d="M11 5L6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>',
+  volumeoff: '<path d="M11 5L6 9H2v6h4l5 4z"/><path d="M22 9l-6 6M16 9l6 6"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="M11 12L21 2M16 7l3 3"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/>',
+  arrowup: '<path d="M12 19V5M5 12l7-7 7 7"/>',
+  printer: '<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
+  edit: '<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>',
+  trash: '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+  eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
+  eyeoff: '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="M1 1l22 22"/>',
+  idcard: '<rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="11" r="2"/><path d="M14 9.5h4M14 13.5h4M5 16.5h5"/>',
+  landmark: '<path d="M12 3L2 9h20z"/><path d="M5 9v10M9.5 9v10M14.5 9v10M19 9v10M3 21h18"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5h.01"/>'
+};
+function icon(name) {
+  var d = ICONS[name];
+  if (!d) return name; // unknown name (incl. a raw emoji) passes through
+  return '<svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + d + '</svg>';
+}
+// v187 Batch 3 (M-1): sidebar sections (UI proposal M-1). Every NAV view
+// belongs to exactly one section; the render filters each role's NAV by
+// section (preserving the role's own order) and skips empty sections, so
+// no role loses or gains an item. Order: Overview, People, Teaching,
+// Office — as proposed.
+var NAV_SECTIONS = [
+  ['overview', 'navSecOverview', ['dashboard', 'ai']],
+  ['people', 'navSecPeople', ['students', 'teachers', 'staff', 'classes', 'admissions', 'schools']],
+  ['teaching', 'navSecTeaching', ['attendance', 'exams', 'homework', 'timetable', 'results']],
+  ['office', 'navSecOffice', ['fees', 'notices', 'reports', 'activityLog', 'settings']]
+];
 var NAV = {
   school: [
-    ['dashboard', '🏠', 'dashboard'], ['ai', '✨', 'ai'], ['students', '🎒', 'students'], ['teachers', '👩‍🏫', 'teachers'], ['staff', '👔', 'staff'], ['classes', '🏫', 'classes'], ['admissions', '📋', 'admissions'], ['attendance', '✅', 'attendance'],
-    ['fees', '💰', 'fees'], ['exams', '📝', 'exams'], ['homework', '📚', 'homework'], ['timetable', '🗓️', 'timetable'],
-    ['notices', '📢', 'notices'], ['reports', '📄', 'reports'], ['activityLog', '📜', 'activityLog'], ['settings', '⚙️', 'settings']
+    ['dashboard', 'grid', 'dashboard'], ['ai', 'sparkles', 'ai'], ['students', 'gradcap', 'students'], ['teachers', 'user', 'teachers'], ['staff', 'briefcase', 'staff'], ['classes', 'building', 'classes'], ['admissions', 'clipboard', 'admissions'], ['attendance', 'checksquare', 'attendance'],
+    ['fees', 'banknote', 'fees'], ['exams', 'filetext', 'exams'], ['homework', 'book', 'homework'], ['timetable', 'calendar', 'timetable'],
+    ['notices', 'megaphone', 'notices'], ['reports', 'chart', 'reports'], ['activityLog', 'list', 'activityLog'], ['settings', 'sliders', 'settings']
   ],
   student: [
-    ['dashboard', '🏠', 'dashboard'], ['attendance', '✅', 'attendance'], ['fees', '💰', 'fees'], ['results', '📊', 'results'], ['homework', '📚', 'homework'], ['timetable', '🗓️', 'timetable'], ['notices', '📢', 'notices']
+    ['dashboard', 'grid', 'dashboard'], ['attendance', 'checksquare', 'attendance'], ['fees', 'banknote', 'fees'], ['results', 'trendup', 'results'], ['homework', 'book', 'homework'], ['timetable', 'calendar', 'timetable'], ['notices', 'megaphone', 'notices']
   ],
   teacher: [
-    ['dashboard', '🏠', 'dashboard'], ['ai', '✨', 'ai'], ['students', '🎒', 'students'], ['attendance', '✅', 'attendance'], ['exams', '📝', 'exams'], ['homework', '📚', 'homework'], ['timetable', '🗓️', 'timetable'], ['notices', '📢', 'notices']
+    ['dashboard', 'grid', 'dashboard'], ['ai', 'sparkles', 'ai'], ['students', 'gradcap', 'students'], ['attendance', 'checksquare', 'attendance'], ['exams', 'filetext', 'exams'], ['homework', 'book', 'homework'], ['timetable', 'calendar', 'timetable'], ['notices', 'megaphone', 'notices']
   ],
   // v85 (Phase 4): the five new roles. Each starts with dashboard +
   // notices only; their own views land in their step (parent v86,
   // principal v87, accountant v88, staff v89, superadmin v90). The
   // NAV is the visible menu; PERMS below is the enforcement.
   principal: [
-    ['dashboard', '🏠', 'dashboard'], ['ai', '✨', 'ai'], ['students', '🎒', 'students'], ['teachers', '👩‍🏫', 'teachers'], ['attendance', '✅', 'attendance'],
-    ['fees', '💰', 'fees'], ['exams', '📝', 'exams'], ['homework', '📚', 'homework'], ['timetable', '🗓️', 'timetable'], ['notices', '📢', 'notices'], ['reports', '📄', 'reports'], ['activityLog', '📜', 'activityLog']
+    ['dashboard', 'grid', 'dashboard'], ['ai', 'sparkles', 'ai'], ['students', 'gradcap', 'students'], ['teachers', 'user', 'teachers'], ['attendance', 'checksquare', 'attendance'],
+    ['fees', 'banknote', 'fees'], ['exams', 'filetext', 'exams'], ['homework', 'book', 'homework'], ['timetable', 'calendar', 'timetable'], ['notices', 'megaphone', 'notices'], ['reports', 'chart', 'reports'], ['activityLog', 'list', 'activityLog']
   ],
   accountant: [
-    ['dashboard', '🏠', 'dashboard'], ['ai', '✨', 'ai'], ['fees', '💰', 'fees'], ['reports', '📄', 'reports'], ['notices', '📢', 'notices'] // v92: fees-focused nav — no students, no settings
+    ['dashboard', 'grid', 'dashboard'], ['ai', 'sparkles', 'ai'], ['fees', 'banknote', 'fees'], ['reports', 'chart', 'reports'], ['notices', 'megaphone', 'notices'] // v92: fees-focused nav — no students, no settings
   ],
   staff: [
-    ['dashboard', '🏠', 'dashboard'], ['ai', '✨', 'ai'], ['attendance', '✅', 'attendance'], ['homework', '📚', 'homework'], ['notices', '📢', 'notices'] // v93: attendance + homework for their own classes only
+    ['dashboard', 'grid', 'dashboard'], ['ai', 'sparkles', 'ai'], ['attendance', 'checksquare', 'attendance'], ['homework', 'book', 'homework'], ['notices', 'megaphone', 'notices'] // v93: attendance + homework for their own classes only
   ],
   parent: [
-    ['dashboard', '🏠', 'dashboard'], ['ai', '✨', 'ai'], ['attendance', '✅', 'attendance'], ['fees', '💰', 'fees'], ['results', '📊', 'results'], ['homework', '📚', 'homework'], ['timetable', '🗓️', 'timetable'], ['notices', '📢', 'notices']
+    ['dashboard', 'grid', 'dashboard'], ['ai', 'sparkles', 'ai'], ['attendance', 'checksquare', 'attendance'], ['fees', 'banknote', 'fees'], ['results', 'trendup', 'results'], ['homework', 'book', 'homework'], ['timetable', 'calendar', 'timetable'], ['notices', 'megaphone', 'notices']
   ],
   superadmin: [
-    ['dashboard', '🏠', 'dashboard'], ['schools', '🏫', 'schools'], ['notices', '📢', 'notices'] // v94: the schools list is the super admin's first real module
+    ['dashboard', 'grid', 'dashboard'], ['schools', 'building', 'schools'], ['notices', 'megaphone', 'notices'] // v94: the schools list is the super admin's first real module
   ]
 };
 // v85 (Phase 4): the permission matrix — the single source of truth
@@ -8253,6 +8374,8 @@ function toggleSidebar(open) {
   if (open === undefined) open = !sb.classList.contains('open');
   sb.classList.toggle('open', open);
   sc.classList.toggle('hidden', !open);
+  // v187 Batch 3 (mobile nav polish): the hamburger announces the drawer state.
+  try { var hb = (typeof document !== 'undefined' && document.querySelector) ? document.querySelector('.hamburger') : null; if (hb) hb.setAttribute('aria-expanded', open ? 'true' : 'false'); } catch (e) {}
 }
 function renderApp() {
   // v70 (logout race): a save's async mint can resolve after a logout
@@ -8271,10 +8394,23 @@ function renderApp() {
   // already reflect it — a press swallowed mid-click by a re-render
   // still lands.
   if (pendingNav) { var pv148 = pendingNav; pendingNav = null; if (canAccessView(state.role, pv148)) { state.view = pv148; histPush({ view: state.view }); } }
+  // v187 Batch 3 (M-1): sidebar grouped into sections (NAV_SECTIONS).
+  // Each role's NAV is filtered per section in its own order; empty
+  // sections are skipped, so no role loses or gains an item. A view
+  // missing from every section (future addition) still renders at the
+  // end, ungrouped — it must never silently vanish from the menu.
   var nav = NAV[state.role] || [];
-  $('sideNav').innerHTML = nav.map(function (n) {
-    return '<button class="' + (state.view === n[0] ? 'active' : '') + '" onmousedown="queueNav(\'' + n[0] + '\')" onclick="go(\'' + n[0] + '\')"><span class="ic">' + n[1] + '</span>' + esc(t(n[2])) + '</button>';
-  }).join('');
+  var navBtn = function (n) {
+    return '<button class="' + (state.view === n[0] ? 'active' : '') + '" onmousedown="queueNav(\'' + n[0] + '\')" onclick="go(\'' + n[0] + '\')"><span class="ic">' + icon(n[1]) + '</span>' + esc(t(n[2])) + '</button>';
+  };
+  var covered187 = {};
+  NAV_SECTIONS.forEach(function (sec) { sec[2].forEach(function (v) { covered187[v] = true; }); });
+  var rest187 = nav.filter(function (n) { return !covered187[n[0]]; });
+  $('sideNav').innerHTML = NAV_SECTIONS.map(function (sec) {
+    var items = nav.filter(function (n) { return sec[2].indexOf(n[0]) !== -1; });
+    if (!items.length) return '';
+    return '<div class="nav-sec"><div class="nav-sec-h">' + esc(t(sec[1])) + '</div>' + items.map(navBtn).join('') + '</div>';
+  }).join('') + (rest187.length ? rest187.map(navBtn).join('') : '');
   // v150: bottom nav removed entirely (user order 24 Nov 2026 — the emoji
   // tabs looked cheap/unprofessional). Navigation is sidebar-only again,
   // as before v147; on phones the sidebar opens from the hamburger.
@@ -8357,6 +8493,7 @@ function renderPage() {
   p.innerHTML = fn();
   if (state.view === 'fees' && !state.feeStudent && state.feeSearch) filterFees(state.feeSearch);
   animateDonuts(p); animateBars(p);
+  sbTableHints(p); // v187 Batch 3 (M-5): refresh the table scroll affordance after every render
 }
 
 function hideTip() { var tip = $('chartTip'); if (tip) { tip.style.opacity = '0'; tip.textContent = ''; } }
@@ -8391,7 +8528,7 @@ function statCard(ic, cls, label, value, chg, chgCls, countOpts) {
   // is shown from the first paint, so every read agrees.
   var v = (typeof value === 'number') ? value.toLocaleString('en-IN') : value;
   var valHtml = '<div class="val">' + (co.prefix || '') + v + (co.suffix || '') + '</div>';
-  return '<div class="stat"><div class="ic ' + cls + '">' + ic + '</div><div><div class="lbl">' + esc(label) + '</div>' + valHtml +
+  return '<div class="stat"><div class="ic ' + cls + '">' + icon(ic) + '</div><div><div class="lbl">' + esc(label) + '</div>' + valHtml +
     (chg ? '<div class="chg ' + chgCls + '">' + chg + '</div>' : '') + '</div></div>';
 }
 function resetPwCheck(pw) {
@@ -8503,12 +8640,12 @@ function resetAllServerWipe() {
       resetAllConfirmed();
       toast(t('resetWipeServerDone'));
     } else {
-      toast(t('resetWipeServerFailed'));
+      toast(t('resetWipeServerFailed'), 'err');
       sbSyncAutoStart();
       renderApp();
     }
   }).catch(function () {
-    toast(t('resetWipeServerFailed'));
+    toast(t('resetWipeServerFailed'), 'err');
     sbSyncAutoStart();
     renderApp();
   });
@@ -8667,17 +8804,17 @@ function deleteAccountOnServer() {
       deleteAccountConfirmed(true);
     } else if (r && r.data && r.data.error === 'no-school') {
       deleteAccountConfirmed(false);
-      toast(t('delServerNoSchool'));
+      toast(t('delServerNoSchool'), 'err');
     } else if (r && r.status === 404) {
       deleteAccountConfirmed(false);
       toast(t('delServerNotSetup'));
     } else {
-      toast(t('delServerFailed'));
+      toast(t('delServerFailed'), 'err');
       sbSyncAutoStart();
       renderApp();
     }
   }).catch(function () {
-    toast(t('delServerFailed'));
+    toast(t('delServerFailed'), 'err');
     sbSyncAutoStart();
     renderApp();
   });
@@ -8758,30 +8895,30 @@ function schoolDashboard() {
   var acts = dedupeAuditRows((db.auditLog || []).slice().sort(function (a, b) { return a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0; })).slice(0, 6).map(function (a) {
     var ic = auditIconFor(a.action || '');
     var when = relTime(a.ts);
-    return '<div class="act"><div class="ic" style="background:var(--' + ic.bg + '-soft)">' + ic.icon + '</div><div><b>' + esc(a.action) + '</b><span>' + esc(a.details || '') + ' • ' + esc(a.actor || '') + (when ? ' • ' + esc(when) : '') + '</span></div></div>';
+    return '<div class="act"><div class="ic" style="background:var(--' + ic.bg + '-soft)">' + icon(ic.icon) + '</div><div><b>' + esc(a.action) + '</b><span>' + esc(a.details || '') + ' • ' + esc(a.actor || '') + (when ? ' • ' + esc(when) : '') + '</span></div></div>';
   }).join('');
   var logoHtml = db.profile.logo ? '<img class="dash-logo" src="' + esc(sbDisplayPhoto(db.profile.logo)) + '" alt="" onerror="this.remove()">' : '';
   return '<div class="page-head"><div class="prof-head">' + logoHtml + '<div><h2>' + t('schoolDashboard') + '</h2><p>' + esc(db.profile.name) + (db.profile.city ? ', ' + esc(db.profile.city) : '') + '</p></div></div>' + // v148 (bug 3): no city, no ", " — same guard as the sidebar
-    '<div class="toolbar"><button class="btn sm" onclick="downloadReportCSV(\'fees\')">⬇ ' + t('downloadReport') + '</button></div></div>' +
+    '<div class="toolbar"><button class="btn sm" onclick="downloadReportCSV(\'fees\')">' + icon('download') + ' ' + t('downloadReport') + '</button></div></div>' +
   '<div class="action-grid">' +
-    '<button class="action-card" onmousedown="queueNav(\'attendance\')" onclick="go(\'attendance\')"><div class="ic">✅</div><b>' + t('qaMarkAtt') + '</b><span>' + t('qaMarkAttD') + '</span></button>' +
-    '<button class="action-card gold" onmousedown="queueNav(\'fees\')" onclick="go(\'fees\')"><div class="ic">💰</div><b>' + t('collectFeeBtn') + '</b><span>' + (loading148 ? t('loading') : '₹' + ft.pending.toLocaleString('en-IN') + ' ' + t('pendingW')) + '</span></button>' +
-    '<button class="action-card blue" onmousedown="queueNav(\'students\')" onclick="go(\'students\')"><div class="ic">🎒</div><b>' + t('qaAddStudent') + '</b><span>' + t('qaAddStudentD') + '</span></button>' +
-    '<button class="action-card green" onmousedown="queueNav(\'exams\')" onclick="go(\'exams\')"><div class="ic">📝</div><b>' + t('qaEnterMarks') + '</b><span>' + t('qaEnterMarksD') + '</span></button>' +
+    '<button class="action-card" onmousedown="queueNav(\'attendance\')" onclick="go(\'attendance\')"><div class="ic">' + icon('checksquare') + '</div><b>' + t('qaMarkAtt') + '</b><span>' + t('qaMarkAttD') + '</span></button>' +
+    '<button class="action-card gold" onmousedown="queueNav(\'fees\')" onclick="go(\'fees\')"><div class="ic">' + icon('banknote') + '</div><b>' + t('collectFeeBtn') + '</b><span>' + (loading148 ? t('loading') : '₹' + ft.pending.toLocaleString('en-IN') + ' ' + t('pendingW')) + '</span></button>' +
+    '<button class="action-card blue" onmousedown="queueNav(\'students\')" onclick="go(\'students\')"><div class="ic">' + icon('gradcap') + '</div><b>' + t('qaAddStudent') + '</b><span>' + t('qaAddStudentD') + '</span></button>' +
+    '<button class="action-card green" onmousedown="queueNav(\'exams\')" onclick="go(\'exams\')"><div class="ic">' + icon('filetext') + '</div><b>' + t('qaEnterMarks') + '</b><span>' + t('qaEnterMarksD') + '</span></button>' +
   '</div>' +
   (loading148
     ? '<div class="stats">' + // v186 Batch 2 (M-3): skeleton stat tiles while the first sync runs — never a false 0
-    statCard('🎒', 'blue', t('totalStudents'), '<span class="skeleton sk-line">&nbsp;</span>', '', 'up') +
-    statCard('👩‍🏫', 'green', t('totalTeachers'), '<span class="skeleton sk-line">&nbsp;</span>', '', 'up') +
-    statCard('💰', 'orange', t('feeCollected'), '<span class="skeleton sk-line">&nbsp;</span>', '', 'up', { prefix: '₹' }) +
-    statCard('⏰', 'red', t('pendingFee'), '<span class="skeleton sk-line">&nbsp;</span>', '', 'down', { prefix: '₹' }) +
+    statCard('gradcap', 'blue', t('totalStudents'), '<span class="skeleton sk-line">&nbsp;</span>', '', 'up') +
+    statCard('user', 'green', t('totalTeachers'), '<span class="skeleton sk-line">&nbsp;</span>', '', 'up') +
+    statCard('banknote', 'orange', t('feeCollected'), '<span class="skeleton sk-line">&nbsp;</span>', '', 'up', { prefix: '₹' }) +
+    statCard('clock', 'red', t('pendingFee'), '<span class="skeleton sk-line">&nbsp;</span>', '', 'down', { prefix: '₹' }) +
   '</div>' +
   '<div class="card"><div class="skeleton sk-block sk-h-180">&nbsp;</div></div>'
     : '<div class="stats">' +
-    statCard('🎒', 'blue', t('totalStudents'), db.students.length, '', 'up') +
-    statCard('👩‍🏫', 'green', t('totalTeachers'), db.teachers.filter(function (t) { return !t.deleted; }).length, '', 'up') +
-    statCard('💰', 'orange', t('feeCollected'), ft.collected, '', 'up', { prefix: '₹' }) +
-    statCard('⏰', 'red', t('pendingFee'), ft.pending, '', 'down', { prefix: '₹' }) +
+    statCard('gradcap', 'blue', t('totalStudents'), db.students.length, '', 'up') +
+    statCard('user', 'green', t('totalTeachers'), db.teachers.filter(function (t) { return !t.deleted; }).length, '', 'up') +
+    statCard('banknote', 'orange', t('feeCollected'), ft.collected, '', 'up', { prefix: '₹' }) +
+    statCard('clock', 'red', t('pendingFee'), ft.pending, '', 'down', { prefix: '₹' }) +
   '</div>' +
   '<div class="grid2"><div class="card"><h3>' + t('attOverview') + '</h3><p class="card-sub">' + t('todayAtt') + '</p><div class="donut-wrap">' +
     donutSVG([{ value: ta.present, color: GREEN, label: t('presBtn'), pct: donutPct(ta.present, ta.total) }, { value: ta.absent, color: RED, label: t('absBtn'), pct: donutPct(ta.absent, ta.total) }, { value: ta.late, color: ORANGE, label: t('lateBtn'), pct: donutPct(ta.late, ta.total) }], 190, donutPct(ta.present, ta.total) + '%', t('todayAtt')) +
@@ -8843,17 +8980,17 @@ function auditIconFor(action) {
   // v129 (Module 16): the dashboard Recent Activities reads db.auditLog now,
   // so each audit row needs an icon. Derived from the action text.
   var a = String(action || '');
-  if (a.indexOf('Fee') !== -1) return { icon: '\uD83D\uDCB0', bg: 'green' };
-  if (a.indexOf('Attendance') !== -1) return { icon: '\u2705', bg: 'blue' };
-  if (a.indexOf('Student') !== -1 || a.indexOf('Admission') !== -1) return { icon: '\uD83C\uDF92', bg: 'blue' };
-  if (a.indexOf('Marks') !== -1 || a.indexOf('Exam') !== -1) return { icon: '\uD83D\uDCDD', bg: 'orange' };
-  if (a.indexOf('Homework') !== -1) return { icon: '\uD83D\uDCDA', bg: 'orange' };
-  if (a.indexOf('Notice') !== -1) return { icon: '\uD83D\uDCE2', bg: 'blue' };
-  if (a.indexOf('Teacher') !== -1 || a.indexOf('Staff') !== -1) return { icon: '\uD83D\uDC69\u200D\uD83C\uDFEB', bg: 'blue' };
-  if (a.indexOf('Class') !== -1) return { icon: '\uD83C\uDFEB', bg: 'blue' };
-  if (a.indexOf('Settings') !== -1) return { icon: '\u2699\uFE0F', bg: 'blue' };
-  if (a.indexOf('deleted') !== -1 || a.indexOf('removed') !== -1) return { icon: '\uD83D\uDDD1\uFE0F', bg: 'orange' };
-  return { icon: '\uD83D\uDCD3', bg: 'blue' };
+  if (a.indexOf('Fee') !== -1) return { icon: 'banknote', bg: 'green' };
+  if (a.indexOf('Attendance') !== -1) return { icon: 'checksquare', bg: 'blue' };
+  if (a.indexOf('Student') !== -1 || a.indexOf('Admission') !== -1) return { icon: 'gradcap', bg: 'blue' };
+  if (a.indexOf('Marks') !== -1 || a.indexOf('Exam') !== -1) return { icon: 'filetext', bg: 'orange' };
+  if (a.indexOf('Homework') !== -1) return { icon: 'book', bg: 'orange' };
+  if (a.indexOf('Notice') !== -1) return { icon: 'megaphone', bg: 'blue' };
+  if (a.indexOf('Teacher') !== -1 || a.indexOf('Staff') !== -1) return { icon: 'user', bg: 'blue' };
+  if (a.indexOf('Class') !== -1) return { icon: 'building', bg: 'blue' };
+  if (a.indexOf('Settings') !== -1) return { icon: 'sliders', bg: 'blue' };
+  if (a.indexOf('deleted') !== -1 || a.indexOf('removed') !== -1) return { icon: 'trash', bg: 'orange' };
+  return { icon: 'book', bg: 'blue' };
 }
 function activityLogPage() {
   var rows = auditFiltered();
@@ -8932,17 +9069,17 @@ function studentsPage() {
     '<select onchange="state.stuGender=this.value;state.stuPage=1;renderPage()">' + opt(GENDERS, state.stuGender, t('allGenders')) + '</select>' +
     (isTeacher ? '' : '<select onchange="state.stuFee=this.value;state.stuPage=1;renderPage()">' + opt(['Paid', 'Pending', '—'], state.stuFee, t('allFeeSt')) + '</select>') +
     '<select onchange="state.stuStatus=this.value;state.stuPage=1;renderPage()">' + opt(STU_STATUSES, state.stuStatus, t('allStatus')) + '</select>' +
-    '<button class="btn ghost" onclick="exportStudentsCSV()">⬇ ' + t('exportCsv') + '</button>' +
-    ((isTeacher || isPrincipal) ? '' : '<button class="btn ghost" onclick="openImportModal()">📥 ' + t('impImportBtn') + '</button>' +
-    '<button class="btn ghost" onclick="openPromotion()">⬆️ ' + t('promoBtn') + '</button>' +
+    '<button class="btn ghost" onclick="exportStudentsCSV()">' + icon('download') + ' ' + t('exportCsv') + '</button>' +
+    ((isTeacher || isPrincipal) ? '' : '<button class="btn ghost" onclick="openImportModal()">' + icon('upload') + ' ' + t('impImportBtn') + '</button>' +
+    '<button class="btn ghost" onclick="openPromotion()">' + icon('arrowup') + ' ' + t('promoBtn') + '</button>' +
     '<button class="btn" onclick="studentForm()">+ ' + t('addStudent') + '</button>') + '</div></div>' +
     '<div class="stats">' +
-    statCard('👥', 'blue', t('stTotal'), loadingStu ? skVal : st.total, '', 'up') +
-    statCard('✅', 'green', t('stActive'), loadingStu ? skVal : st.active, '', 'up') +
-    statCard('⏸️', 'blue', t('stInactive'), loadingStu ? skVal : st.inactive, '', 'up') +
-    statCard('🆕', 'orange', t('stNewAdm'), loadingStu ? skVal : st.newAdm, '', 'up') +
-    (isTeacher ? '' : statCard('⏰', 'red', t('stPendFee'), loadingStu ? skVal : st.pendFee, '', 'down')) +
-    statCard('📊', 'blue', t('stAvgAtt'), loadingStu ? skVal : (st.avgAtt === null ? '—' : st.avgAtt), '', 'up', loadingStu ? {} : (st.avgAtt === null ? {} : { suffix: '%' })) +
+    statCard('users', 'blue', t('stTotal'), loadingStu ? skVal : st.total, '', 'up') +
+    statCard('check', 'green', t('stActive'), loadingStu ? skVal : st.active, '', 'up') +
+    statCard('pause', 'blue', t('stInactive'), loadingStu ? skVal : st.inactive, '', 'up') +
+    statCard('userplus', 'orange', t('stNewAdm'), loadingStu ? skVal : st.newAdm, '', 'up') +
+    (isTeacher ? '' : statCard('clock', 'red', t('stPendFee'), loadingStu ? skVal : st.pendFee, '', 'down')) +
+    statCard('chart', 'blue', t('stAvgAtt'), loadingStu ? skVal : (st.avgAtt === null ? '—' : st.avgAtt), '', 'up', loadingStu ? {} : (st.avgAtt === null ? {} : { suffix: '%' })) +
     '</div>' +
     '<p class="muted mt-8">' + t('stAvgAttSub') + '</p>' +
     (loadingStu ? '<div class="grid2 mt-16"><div class="card"><div class="skeleton sk-block sk-h-140">&nbsp;</div></div><div class="card"><div class="skeleton sk-block sk-h-140">&nbsp;</div></div></div>' : '<div class="grid2 mt-16"><div class="card"><h3>' + t('stByClass') + '</h3><p class="muted">' + t('stByClassSub') + '</p><div class="mt-10">' + classBarsHTML(st.byClass) + '</div></div>' +
@@ -8951,7 +9088,7 @@ function studentsPage() {
     '<div><div class="type-row"><b>' + t('stBoys') + '</b><span>' + st.boys + '</span></div>' +
     '<div class="type-row"><b>' + t('stGirls') + '</b><span>' + st.girls + '</span></div>' +
     '<div class="type-row"><b>' + t('stNotSpec') + '</b><span>' + st.unspec + '</span></div></div></div></div></div>') +
-    ((selCount && !isTeacher) ? '<div class="card id-bulk-bar"><span><b>' + selCount + '</b> ' + t('promoSelected') + '</span><span class="row-flex"><button class="btn" onclick="printIdCardsBulk()">🪪 ' + t('idcPrintCards') + ' (' + selCount + ')</button><button class="btn ghost sm" onclick="clearStuSel()">' + t('idcClearSel') + '</button></span></div>' : '') +
+    ((selCount && !isTeacher) ? '<div class="card id-bulk-bar"><span><b>' + selCount + '</b> ' + t('promoSelected') + '</span><span class="row-flex"><button class="btn" onclick="printIdCardsBulk()">' + icon('idcard') + ' ' + t('idcPrintCards') + ' (' + selCount + ')</button><button class="btn ghost sm" onclick="clearStuSel()">' + t('idcClearSel') + '</button></span></div>' : '') +
     '<div class="card mt-16"><div class="tbl-wrap"><table><thead><tr>' +
     (isTeacher || isPrincipal ? '' : '<th class="sel-col"><input type="checkbox" ' + (allPageSel ? 'checked' : '') + ' onchange="toggleStuSelAll(this.checked)" aria-label="' + t('idcSelectAll') + '"></th>') + // v88: the select-all checkbox hides for a principal too
     '<th onclick="sortStu(\'name\')" class="pointer">' + t('thName') + sortArrow('name') + '</th>' +
@@ -9205,10 +9342,10 @@ function stuActions(id) {
     '<button class="btn ghost" onclick="closeModal();viewStudentAttendance(\'' + s.id + '\')">' + t('actAtt') + '</button>' +
     '<button class="btn ghost" onclick="closeModal();viewStudentFees(\'' + s.id + '\')">' + t('actFees') + '</button>' +
     '<button class="btn ghost" onclick="closeModal();viewStudentResults(\'' + s.id + '\')">' + t('actResults') + '</button>' +
-    '<button class="btn ghost" onclick="closeModal();printIdCard(\'' + s.id + '\')">🪪 ' + t('actIdCard') + '</button>' +
+    '<button class="btn ghost" onclick="closeModal();printIdCard(\'' + s.id + '\')">' + icon('idcard') + ' ' + t('actIdCard') + '</button>' +
     '<button class="btn ghost" onclick="closeModal();downloadStudentCSV(\'' + s.id + '\')">' + t('actDownload') + '</button>' +
     '<button class="btn ghost" onclick="closeModal();transferStudent(\'' + s.id + '\')">' + t('actTransfer') + '</button>' +
-    ((stt === 'Active' || stt === 'Inactive') ? '<button class="btn ghost" onclick="closeModal();promoteSingle(\'' + s.id + '\')">⬆️ ' + t('promoSingle') + '</button>' : '') +
+    ((stt === 'Active' || stt === 'Inactive') ? '<button class="btn ghost" onclick="closeModal();promoteSingle(\'' + s.id + '\')">' + icon('arrowup') + ' ' + t('promoSingle') + '</button>' : '') +
     toggleBtn +
     '<button class="btn danger" onclick="closeModal();deleteStudent(\'' + s.id + '\')">' + t('deleteBtn') + '</button>' +
     '</div>');

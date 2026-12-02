@@ -193,7 +193,7 @@ function openCertModal(sid) {
     '<div id="certPreviewBox" class="mt-16">' + buildCertificateHtml(s, initOpts) + '</div>' +
     '<div class="actions">' +
       '<button type="button" class="btn ghost" onclick="closeModal()">' + t('cancel') + '</button>' +
-      '<button type="button" class="btn" onclick="printCertificate(\'' + s.id + '\')">🖨️ ' + (hi ? 'प्रिंट / PDF सेव करें' : 'Print / Save PDF') + '</button>' +
+      '<button type="button" class="btn" onclick="printCertificate(\'' + s.id + '\')">' + icon('printer') + ' ' + (hi ? 'प्रिंट / PDF सेव करें' : 'Print / Save PDF') + '</button>' +
     '</div>';
   openModal(body, { wide: true });
 }
