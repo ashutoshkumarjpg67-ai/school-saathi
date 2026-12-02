@@ -820,10 +820,11 @@ function generateFees() {
 /* ================= print ================= */
 function printRowsToArea(title, sub, headHtml, bodyHtml, totalsHtml) {
   var printLogoHtml = db.profile.logo ? '<img class="print-logo" src="' + esc(sbDisplayPhoto(db.profile.logo)) + '" alt="" onerror="this.remove()">' : '';
-  $('printArea').innerHTML = '<div class="print-stmt"><div class="print-head">' + printLogoHtml + '<div><h1>' + esc(db.profile.name) + '</h1><p class="muted">' + esc(db.profile.address || '') + ' • ' + esc(db.profile.phone || '') + '</p></div></div>' +
+  var html = '<div class="print-stmt"><div class="print-head">' + printLogoHtml + '<div><h1>' + esc(db.profile.name) + '</h1><p class="muted">' + esc(db.profile.address || '') + ' • ' + esc(db.profile.phone || '') + '</p></div></div>' +
     '<h2>' + esc(title) + '</h2><p>' + sub + '</p><table><thead><tr>' + headHtml + '</tr></thead><tbody>' + bodyHtml + '</tbody></table>' + totalsHtml +
     '<p class="muted mt-14">' + t('printGenOn') + ' ' + todayIST() + '</p></div>';
-  if (window.print) window.print();
+  if (typeof ssTriggerPrint === 'function') ssTriggerPrint(html);
+  else { $('printArea').innerHTML = html; if (window.print) window.print(); }
 }
 function printStudentStatement(sid) {
   var s = db.students.find(function (x) { return x.id === sid; });
@@ -917,8 +918,9 @@ function printIdCardsNow() {
   if (!pendingIdPrint.length) { closeModal(); return; }
   var n = pendingIdPrint.length;
   closeModal();
-  $('printArea').innerHTML = '<div class="id-print">' + idCardsPrintHTML(pendingIdPrint) + '</div>';
-  if (window.print) window.print();
+  var idHtml = '<div class="id-print">' + idCardsPrintHTML(pendingIdPrint) + '</div>';
+  if (typeof ssTriggerPrint === 'function') ssTriggerPrint(idHtml);
+  else { $('printArea').innerHTML = idHtml; if (window.print) window.print(); }
   toast(n + ' ' + t('idcReady'));
 }
 function printIdCard(id) { openIdCardPreview([id]); }
@@ -1353,8 +1355,9 @@ function printReceipt(receiptNo) {
   // must never say Aarav when the receipt says V21, and a missing
   // local row must not blank the print (v41).
   var s = receiptStudent(rc);
-  $('printArea').innerHTML = '<div class="print-rcpt">' + receiptHTML(rc, s, false) + '</div>';
-  if (window.print) window.print();
+  var rcHtml = '<div class="print-rcpt">' + receiptHTML(rc, s, false) + '</div>';
+  if (typeof ssTriggerPrint === 'function') ssTriggerPrint(rcHtml);
+  else { $('printArea').innerHTML = rcHtml; if (window.print) window.print(); }
 }
 var PAGE_SCHOOL = { dashboard: schoolDashboard, students: studentsPage, attendance: attendancePage, fees: feesPage, exams: null, homework: null, notices: null, reports: null, settings: null };
 

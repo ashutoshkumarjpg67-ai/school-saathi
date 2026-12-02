@@ -367,9 +367,11 @@ tbody tr:hover{background:#F8FAFC}
 /* ---------- print ---------- */
 #printArea{display:none}
 @media print{
-  body{background:#fff}
-  #app,#login,#toast,#chartTip,#modalRoot{display:none!important}
-  #printArea{display:block!important}
+  html,body{background:#fff!important;color:#0F172A!important;overflow:visible!important;height:auto!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #app,#login,#bootSplash,#toast,#chartTip,#modalRoot{display:none!important}
+  #printArea{display:block!important;background:#fff!important;color:#0F172A!important}
+  #printArea *,.page .card,.tbl-wrap tbody tr{content-visibility:visible!important}
+  #printArea .muted{color:#475569!important}
   .print-stmt{max-width:720px;margin:0 auto;color:#000;font-size:13.5px}
   .print-stmt h1{font-size:20px;color:var(--navy);margin-bottom:2px}
   .print-stmt h2{font-size:15px;margin:14px 0 6px;color:var(--navy)}

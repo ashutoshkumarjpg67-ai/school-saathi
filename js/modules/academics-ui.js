@@ -829,8 +829,9 @@ function reportCardPrintHTML(rc) {
 function printReportCard(studentId, examName) {
   var rc = buildReportCard(db, studentId, examName);
   if (!rc) return;
-  $('printArea').innerHTML = '<div class="print-stmt">' + reportCardPrintHTML(rc) + '</div>';
-  if (window.print) window.print();
+  var rcHtml = '<div class="print-stmt">' + reportCardPrintHTML(rc) + '</div>';
+  if (typeof ssTriggerPrint === 'function') ssTriggerPrint(rcHtml);
+  else { $('printArea').innerHTML = rcHtml; if (window.print) window.print(); }
 }
 function reportCardCard() {
   // Reports-page card (school + principal only — the accountant sees

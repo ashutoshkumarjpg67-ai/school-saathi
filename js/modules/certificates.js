@@ -130,13 +130,16 @@ function printCertificate(sid) {
   if (!s) return;
   var opts = readCertFormOpts(s);
   var html = buildCertificateHtml(s, opts);
-  var pa = $('printArea');
-  if (pa) pa.innerHTML = html;
   if (typeof logAudit === 'function') {
     logAudit(opts.type === 'cc' ? 'Character certificate printed' : 'TC printed',
       (s.name || '') + ' • ' + (s.admissionNo || '') + ' • ' + opts.certNo);
   }
-  if (typeof window !== 'undefined' && window.print) window.print();
+  if (typeof ssTriggerPrint === 'function') ssTriggerPrint(html);
+  else {
+    var pa = $('printArea');
+    if (pa) pa.innerHTML = html;
+    if (typeof window !== 'undefined' && window.print) window.print();
+  }
 }
 
 function openCertModal(sid) {
