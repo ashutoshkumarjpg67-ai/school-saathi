@@ -1001,12 +1001,13 @@ button,a,select,input,.tab-btn,.action-card,.ot-opt-card{touch-action:manipulati
 @media (max-width:600px){
   .ai-pulse-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
-/* v198: AI Quota Progress Bar */
+/* v198: AI Quota Progress Bar (zero inline styles) */
 .ai-quota-wrap{display:flex;flex-direction:column;gap:5px}
-.ai-quota-track{height:7px;border-radius:999px;background:var(--bg-soft);border:1px solid var(--border);overflow:hidden}
-.ai-quota-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,var(--blue),#6366F1);transition:width .25s ease}
-.ai-quota-fill.warn{background:linear-gradient(90deg,#F59E0B,#D97706)}
-.ai-quota-fill.crit{background:linear-gradient(90deg,#EF4444,#DC2626)}
+.ai-quota-bar{width:100%;height:8px;border:0;border-radius:999px;overflow:hidden;appearance:none;-webkit-appearance:none;background:var(--bg-soft)}
+.ai-quota-bar::-webkit-progress-bar{background:var(--bg-soft);border-radius:999px}
+.ai-quota-bar::-webkit-progress-value{background:linear-gradient(90deg,var(--blue),#6366F1);border-radius:999px}
+.ai-quota-bar.warn::-webkit-progress-value{background:linear-gradient(90deg,#F59E0B,#D97706)}
+.ai-quota-bar.crit::-webkit-progress-value{background:linear-gradient(90deg,#EF4444,#DC2626)}
 
 
 

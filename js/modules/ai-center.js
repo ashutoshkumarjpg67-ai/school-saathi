@@ -1207,7 +1207,7 @@ function aiCenterPage() {
     var usagePct198 = (aiState.usageLoaded && aiState.usage.cap > 0) ? Math.min(100, Math.round((aiState.usage.monthCount / aiState.usage.cap) * 100)) : 0;
     var usageBarCls = usagePct198 >= 95 ? 'crit' : usagePct198 >= 80 ? 'warn' : '';
     var usageBarHtml = aiState.usageLoaded
-      ? '<div class="ai-quota-wrap mb-12"><div class="head-row"><span class="muted">' + (hi ? 'मासिक कोटा उपयोग' : 'Monthly Quota Used') + '</span><b>' + usagePct198 + '%</b></div><div class="ai-quota-track"><div class="ai-quota-fill ' + usageBarCls + '" style="width:' + usagePct198 + '%"></div></div></div>'
+      ? '<div class="ai-quota-wrap mb-12"><div class="head-row"><span class="muted">' + (hi ? 'मासिक कोटा उपयोग' : 'Monthly Quota Used') + '</span><b>' + usagePct198 + '%</b></div><progress class="ai-quota-bar ' + usageBarCls + '" value="' + usagePct198 + '" max="100"></progress></div>'
       : '';
     var usageCard = '<div class="card"><div class="head-row"><h3>⚙️ ' + (hi ? 'AI यूज़ेज और सुरक्षा सेटिंग्स' : 'AI Usage & Security Settings') + '</h3><button type="button" class="btn ghost sm" onclick="aiRefreshDashboard()">↻ ' + (hi ? 'रिफ्रेश' : 'Refresh') + '</button></div>' +
       usageGrid + usageBarHtml +
