@@ -14,6 +14,7 @@ test('v174: Cloudflare Pages _headers enforces CSP, HSTS, X-Frame-Options, nosni
   assert.match(hdrs, /X-Frame-Options:\s*DENY/);
   assert.match(hdrs, /X-Content-Type-Options:\s*nosniff/);
   assert.match(hdrs, /Referrer-Policy:/);
+  assert.match(hdrs, /microphone=\(self\)/);
 });
 
 test('v174: Inactivity Auto-Logout validates allowed intervals (0/15/30/60) and persists', () => {

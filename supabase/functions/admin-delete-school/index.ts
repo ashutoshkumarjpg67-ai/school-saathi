@@ -54,6 +54,11 @@ const CHILD_TABLES = [
   'ss_ai_conversations',
   'ss_school_document_chunks',
   'ss_school_documents',
+  'ss_ai_memory',
+  'ss_ai_automation_settings',
+  'ss_ai_automation_global',
+  'ss_ai_automation_runs',
+  'ss_ai_automation_budgets',
 ]
 
 const STORAGE_BUCKETS = ['school-logos', 'student-photos']
