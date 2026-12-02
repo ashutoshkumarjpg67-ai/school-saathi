@@ -35,7 +35,7 @@
 'use strict';
 
 /* ================= constants ================= */
-var APP_VERSION = 194;
+var APP_VERSION = 195;
 var DB_KEY = 'schoolSaathiDBv1';
 var SESSION_KEY = 'schoolSaathiSession';
 var SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // Phase 1 (CR-1/H-1): absolute max age of a local session — 30 days from the interactive login.
@@ -1110,20 +1110,20 @@ function sbRestoreSuperCache() {
 }
 function sbSuperToken(token) {
   if (token) return Promise.resolve(token);
-  if (typeof sbValidToken === 'function') return sbValidToken().then(function (tk) { return tk || SB_ANON_KEY; }).catch(function () { return SB_ANON_KEY; });
+  if (typeof sbGetValidToken === 'function') return sbGetValidToken().then(function (tk) { return tk || SB_ANON_KEY; }).catch(function () { return SB_ANON_KEY; });
   var ss = typeof sbLoadSession === 'function' ? sbLoadSession() : null;
   return Promise.resolve((ss && ss.access_token) || SB_ANON_KEY);
 }
 function sbLoadSuperSchools(token) {
   // v94: the super admin's schools list — every school on the server.
-  // v192/v193: includes approved & approved_at, auto-refreshes expired JWT on 401, caches for 0ms render.
+  // v192/v195: includes approved & approved_at, auto-refreshes expired JWT via sbGetValidToken, caches for 0ms render.
   var fetchWith = function (tk) {
     return sbRest('GET', 'ss_schools?select=id,name,city,session,owner_id,created_at,is_demo,school_code,approved,approved_at&order=approved.asc,name.asc', tk);
   };
   return sbSuperToken(token).then(function (tk) {
     return fetchWith(tk).then(function (res) {
-      if (res && res.status === 401 && typeof sbValidToken === 'function') {
-        return sbValidToken(true).then(function (fresh) { return fresh ? fetchWith(fresh) : res; });
+      if (res && res.status === 401 && typeof sbGetValidToken === 'function') {
+        return sbGetValidToken().then(function (fresh) { return fresh ? fetchWith(fresh) : res; });
       }
       return res;
     });
@@ -1142,8 +1142,8 @@ function sbLoadSuperStats(token) {
   };
   return sbSuperToken(token).then(function (tk) {
     return fetchWith(tk).then(function (res) {
-      if (res && res.status === 401 && typeof sbValidToken === 'function') {
-        return sbValidToken(true).then(function (fresh) { return fresh ? fetchWith(fresh) : res; });
+      if (res && res.status === 401 && typeof sbGetValidToken === 'function') {
+        return sbGetValidToken().then(function (fresh) { return fresh ? fetchWith(fresh) : res; });
       }
       return res;
     });

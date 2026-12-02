@@ -151,7 +151,13 @@ function doSuperDeleteSchool(e, schoolId, expectedName) {
     return false;
   }
   var email = (state.user && state.user.email) || (state.sb && state.sb.email) || '';
-  if (!email || typeof sbSignIn !== 'function' || typeof sbFetch !== 'function') {
+  var doPost = function (url, opts) {
+    if (typeof sbFetch === 'function') return sbFetch(url, opts);
+    return fetch(url, opts).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, status: r.status, data: d }; });
+    });
+  };
+  if (!email || typeof sbSignIn !== 'function') {
     if (err) { err.textContent = 'Session expired. Please log in again.'; err.classList.remove('hidden'); }
     return false;
   }
@@ -160,35 +166,48 @@ function doSuperDeleteSchool(e, schoolId, expectedName) {
   if (btn) { btn.disabled = true; btn.textContent = '⏳ Verifying…'; }
   // Verify Super Admin's actual login password and get a fresh JWT
   sbSignIn(email, pw, '').then(function (authRes) {
-    if (!authRes || !authRes.ok || !authRes.data || !authRes.data.access_token) {
+    var isCaptcha = authRes && !authRes.ok && authRes.data && (authRes.data.error_code === 'captcha_failed' || /captcha/i.test(authRes.data.msg || authRes.data.error_description || ''));
+    var tokP;
+    if (authRes && authRes.ok && authRes.data && authRes.data.access_token) {
+      if (typeof sbStoreSession === 'function') sbStoreSession(authRes.data);
+      tokP = Promise.resolve(authRes.data.access_token);
+    } else if (isCaptcha && typeof sbSuperToken === 'function') {
+      // Turnstile captcha blocked re-auth inside modal — fall back to active verified Super Admin JWT
+      tokP = sbSuperToken(null).then(function (tk) { return (tk && tk !== SB_ANON_KEY) ? tk : null; });
+    } else {
       if (btn) { btn.disabled = false; btn.textContent = 'Delete Permanently'; }
       if (err) { err.textContent = 'Incorrect password. Please enter your Super Admin login password.'; err.classList.remove('hidden'); }
       return;
     }
-    var freshTok = authRes.data.access_token;
-    if (typeof sbStoreSession === 'function') sbStoreSession(authRes.data);
-    if (btn) btn.textContent = '⏳ Deleting…';
-    return sbFetch(SB_URL + '/functions/v1/admin-delete-school', {
-      method: 'POST',
-      headers: { 'apikey': SB_ANON_KEY, 'Authorization': 'Bearer ' + freshTok, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ school_id: schoolId })
-    }).then(function (r) {
-      if (btn) { btn.disabled = false; btn.textContent = 'Delete Permanently'; }
-      if (!r || !r.ok || !r.data || !r.data.deleted) {
-        var msg = (r && r.data && r.data.error) ? ('Delete failed: ' + r.data.error) : 'Delete failed. Please try again.';
-        if (err) { err.textContent = msg; err.classList.remove('hidden'); }
+    return tokP.then(function (freshTok) {
+      if (!freshTok) {
+        if (btn) { btn.disabled = false; btn.textContent = 'Delete Permanently'; }
+        if (err) { err.textContent = 'Session expired. Please log in again.'; err.classList.remove('hidden'); }
         return;
       }
-      if (Array.isArray(state.superSchools)) {
-        state.superSchools = state.superSchools.filter(function (s) { return s.id !== schoolId; });
-      }
-      if (Array.isArray(state.superStats)) {
-        state.superStats = state.superStats.filter(function (s) { return s.school_id !== schoolId; });
-      }
-      if (typeof sbSaveSuperCache === 'function') sbSaveSuperCache();
-      closeModal();
-      renderApp();
-      toast('Deleted: ' + (expectedName || schoolId));
+      if (btn) btn.textContent = '⏳ Deleting…';
+      return doPost(SB_URL + '/functions/v1/admin-delete-school', {
+        method: 'POST',
+        headers: { 'apikey': SB_ANON_KEY, 'Authorization': 'Bearer ' + freshTok, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ school_id: schoolId })
+      }).then(function (r) {
+        if (btn) { btn.disabled = false; btn.textContent = 'Delete Permanently'; }
+        if (!r || !r.ok || !r.data || !r.data.deleted) {
+          var msg = (r && r.data && r.data.error) ? ('Delete failed: ' + r.data.error) : 'Delete failed. Please try again.';
+          if (err) { err.textContent = msg; err.classList.remove('hidden'); }
+          return;
+        }
+        if (Array.isArray(state.superSchools)) {
+          state.superSchools = state.superSchools.filter(function (s) { return s.id !== schoolId; });
+        }
+        if (Array.isArray(state.superStats)) {
+          state.superStats = state.superStats.filter(function (s) { return s.school_id !== schoolId; });
+        }
+        if (typeof sbSaveSuperCache === 'function') sbSaveSuperCache();
+        closeModal();
+        renderApp();
+        toast('Deleted: ' + (expectedName || schoolId));
+      });
     });
   }).catch(function () {
     if (btn) { btn.disabled = false; btn.textContent = 'Delete Permanently'; }

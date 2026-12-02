@@ -24,7 +24,7 @@ test('v182 Phase 4: AI module is lazy-loaded — index.html has NO ai-center.js 
   // so the first AI open is instant from cache — it is just not on the
   // critical boot path any more.
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  assert.match(sw, /js\/modules\/ai-center\.js\?v=194/);
+  assert.match(sw, /js\/modules\/ai-center\.js\?v=195/);
 });
 
 test('v182 Phase 4: voice mic toggle is debounced (400 ms) and auto-submit stays guarded', () => {
@@ -34,23 +34,23 @@ test('v182 Phase 4: voice mic toggle is debounced (400 ms) and auto-submit stays
   assert.match(src, /aiState\.sending/);
 });
 
-test('v182 Phase 4: version markers are in sync at 194 (mirrors scripts/check-version.mjs)', () => {
+test('v182 Phase 4: version markers are in sync at 195 (mirrors scripts/check-version.mjs)', () => {
   const truth = JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8')).version;
-  assert.equal(truth, 194);
+  assert.equal(truth, 195);
   const appJs = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
-  assert.match(appJs, /var APP_VERSION = 194;/);
+  assert.match(appJs, /var APP_VERSION = 195;/);
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   const htmlVs = [...html.matchAll(/\?v=(\d+)/g)].map((m) => Number(m[1]));
   assert.ok(htmlVs.length >= 3, 'index.html ?v= count');
-  for (const v of htmlVs) assert.equal(v, 194);
-  assert.match(html, />v194<br>/);
+  for (const v of htmlVs) assert.equal(v, 195);
+  assert.match(html, />v195<br>/);
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  assert.match(sw, /CACHE_NAME = 'school-saathi-v194'/);
+  assert.match(sw, /CACHE_NAME = 'school-saathi-v195'/);
   const swVs = [...sw.matchAll(/\?v=(\d+)/g)].map((m) => Number(m[1]));
   assert.ok(swVs.length >= 3, 'sw.js ?v= count');
-  for (const v of swVs) assert.equal(v, 194);
+  for (const v of swVs) assert.equal(v, 195);
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(Number(String(pkg.version).split('.')[0]), 194);
+  assert.equal(Number(String(pkg.version).split('.')[0]), 195);
 });
 
 test('v182 Phase 4: AI view renders via aiCenterPage (harness preloads the module, so the lazy-load guard passes through)', () => {
