@@ -47,6 +47,21 @@ function otNormBoolStr(v) {
   return s;
 }
 
+function otParseMatchPairs(raw) {
+  if (Array.isArray(raw)) {
+    return raw.map(function (p) {
+      if (p && typeof p === 'object') return { left: String(p.left || p.l || '').trim(), right: String(p.right || p.r || '').trim() };
+      return null;
+    }).filter(function (p) { return p && p.left && p.right; });
+  }
+  return String(raw || '').split(/\r?\n|\|/).map(function (seg) {
+    var m = seg.split(/=|->|:/);
+    if (m.length < 2) return null;
+    var left = String(m[0] || '').trim(), right = String(m.slice(1).join(':') || '').trim();
+    return (left && right) ? { left: left, right: right } : null;
+  }).filter(Boolean);
+}
+
 /* ================= Pure Auto-Grader ================= */
 function gradeOnlineTest(testObj, answers) {
   var qs = (testObj && Array.isArray(testObj.questions)) ? testObj.questions : [];
@@ -58,11 +73,35 @@ function gradeOnlineTest(testObj, answers) {
     var maxM = Number(q.marks);
     if (!isFinite(maxM) || maxM <= 0) maxM = 1;
     totalMarks += maxM;
-    var givenRaw = ansMap[qid] != null ? String(ansMap[qid]) : '';
+    var givenVal = ansMap[qid];
+    var givenRaw = (givenVal != null && typeof givenVal !== 'object') ? String(givenVal) : '';
     var expectedRaw = q.answer != null ? String(q.answer) : '';
     var isCorrect = false;
+    var earned = 0;
     var type = q.type || 'mcq';
-    if (givenRaw.trim() !== '') {
+    if (type === 'match') {
+      var pairs = Array.isArray(q.pairs) ? q.pairs : otParseMatchPairs(q.answer);
+      var gObj = (givenVal && typeof givenVal === 'object') ? givenVal : {};
+      var hit = 0;
+      pairs.forEach(function (p, pi) {
+        if (otNormText(gObj[pi]) === otNormText(p.right)) hit++;
+      });
+      isCorrect = pairs.length > 0 && hit === pairs.length;
+      earned = pairs.length > 0 ? Math.round((hit / pairs.length) * maxM * 10) / 10 : 0;
+      givenRaw = pairs.map(function (p, pi) { return p.left + ' → ' + (gObj[pi] || '—'); }).join(' | ');
+      expectedRaw = pairs.map(function (p) { return p.left + ' → ' + p.right; }).join(' | ');
+    } else if (type === 'short') {
+      if (givenRaw.trim() !== '') {
+        var keys = expectedRaw.split('|').map(otNormText).filter(Boolean);
+        if (!keys.length) {
+          isCorrect = true; // open-ended answered
+        } else {
+          var gLow = otNormText(givenRaw);
+          isCorrect = keys.some(function (k) { return gLow.indexOf(k) !== -1; });
+        }
+      }
+      earned = isCorrect ? maxM : 0;
+    } else if (givenRaw.trim() !== '') {
       if (type === 'tf') {
         isCorrect = otNormBoolStr(givenRaw) === otNormBoolStr(expectedRaw);
       } else if (type === 'fill') {
@@ -81,8 +120,8 @@ function gradeOnlineTest(testObj, answers) {
         var gText = gIdx >= 0 && opts[gIdx] != null ? otNormText(opts[gIdx]) : gNorm2;
         isCorrect = (gNorm2 === expNorm) || (gText !== '' && gText === expText);
       }
+      earned = isCorrect ? maxM : 0;
     }
-    var earned = isCorrect ? maxM : 0;
     score += earned;
     if (isCorrect) correctCount++;
     breakdown.push({
@@ -97,6 +136,7 @@ function gradeOnlineTest(testObj, answers) {
       maxMarks: maxM
     });
   });
+  score = Math.round(score * 10) / 10;
   var pct = totalMarks > 0 ? Math.round((score / totalMarks) * 1000) / 10 : 0;
   return {
     score: score,
@@ -108,7 +148,7 @@ function gradeOnlineTest(testObj, answers) {
   };
 }
 
-/* ================= Bulk Question Importer (CSV & JSON) ================= */
+/* ================= Bulk Question Importer (JSON, CSV & Plain Text) ================= */
 function otNormalizeQuestionObj(raw, idx) {
   if (!raw || typeof raw !== 'object') return null;
   var qText = String(raw.q || raw.question || '').trim();
@@ -116,10 +156,13 @@ function otNormalizeQuestionObj(raw, idx) {
   var tRaw = otNormText(raw.type || 'mcq');
   var type = (tRaw === 'fill' || tRaw === 'fib' || tRaw === 'fill_in_blank' || tRaw === 'blank') ? 'fill'
     : (tRaw === 'tf' || tRaw === 'true_false' || tRaw === 'true/false' || tRaw === 'boolean') ? 'tf'
+    : (tRaw === 'match' || tRaw === 'matching' || tRaw === 'match_following' || tRaw === 'match_the_following') ? 'match'
+    : (tRaw === 'short' || tRaw === 'descriptive' || tRaw === 'subjective' || tRaw === 'long' || tRaw === 'essay') ? 'short'
     : 'mcq';
   var marks = Number(raw.marks);
   if (!isFinite(marks) || marks <= 0) marks = 1;
   var opts = [];
+  var pairs = [];
   if (type === 'mcq') {
     if (Array.isArray(raw.options)) {
       opts = raw.options.map(function (o) { return String(o == null ? '' : o).trim(); }).filter(Boolean);
@@ -132,18 +175,63 @@ function otNormalizeQuestionObj(raw, idx) {
     if (opts.length < 2) return null;
   } else if (type === 'tf') {
     opts = ['True', 'False'];
+  } else if (type === 'match') {
+    pairs = otParseMatchPairs(raw.pairs || raw.answer || raw.correct || '');
+    if (pairs.length < 2) return null;
   }
-  var answer = String(raw.answer != null ? raw.answer : (raw.correct != null ? raw.correct : '')).trim();
-  if (!answer) return null;
+  var answer = type === 'match'
+    ? pairs.map(function (p) { return p.left + '=' + p.right; }).join('|')
+    : String(raw.answer != null ? raw.answer : (raw.correct != null ? raw.correct : '')).trim();
+  if (type !== 'short' && !answer) return null;
   if (type === 'tf') answer = otNormBoolStr(answer) === 'true' ? 'True' : 'False';
   return {
     id: raw.id || ('q_' + Date.now().toString(36) + '_' + idx + '_' + Math.floor(Math.random() * 999)),
     type: type,
     q: qText,
     options: opts,
+    pairs: pairs,
     answer: answer,
     marks: marks
   };
+}
+
+function otParsePlainTextQuestions(txt) {
+  // Supports pasted exam papers / WhatsApp quizzes like:
+  // 1. Question text?
+  // A) opt1  B) opt2  C) opt3  D) opt4
+  // Ans: B
+  var lines = String(txt || '').split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+  var out = [], cur = null;
+  var flush = function () {
+    if (!cur) return;
+    var norm = otNormalizeQuestionObj(cur, out.length);
+    if (norm) out.push(norm);
+    cur = null;
+  };
+  lines.forEach(function (line) {
+    var qm = /^(?:Q\.?\s*\d+|\d+)[\.\)\:]\s+(.+)/i.exec(line);
+    if (qm) {
+      flush();
+      cur = { type: 'mcq', q: qm[1].trim(), options: [], answer: '', marks: 1 };
+      return;
+    }
+    if (!cur) return;
+    var am = /^(?:Ans(?:wer)?|Correct|उत्तर)\s*[\:\-\=]\s*(.+)/i.exec(line);
+    if (am) {
+      cur.answer = am[1].trim();
+      if (!cur.options.length) {
+        var b = otNormBoolStr(cur.answer);
+        cur.type = (b === 'true' || b === 'false') ? 'tf' : 'fill';
+      }
+      return;
+    }
+    var om = /^[\(\[]?([A-Da-d])[\)\]\.\:]\s+(.+)/.exec(line);
+    if (om) {
+      cur.options.push(om[2].trim());
+    }
+  });
+  flush();
+  return out;
 }
 
 function parseBulkQuestions(rawText) {
@@ -158,14 +246,19 @@ function parseBulkQuestions(rawText) {
       arr.forEach(function (item, idx) {
         var norm = otNormalizeQuestionObj(item, idx);
         if (norm) outJ.push(norm);
-        else errJ.push('Item #' + (idx + 1) + ' invalid (needs question, answer, and >=2 options for MCQ)');
+        else errJ.push('Item #' + (idx + 1) + ' invalid');
       });
       return { questions: outJ, errors: errJ };
     } catch (e) {
       return { questions: [], errors: ['Invalid JSON: ' + e.message] };
     }
   }
-  // 2. CSV / TSV support (uses existing RFC-4180 parseCSV from students-ops.js if available)
+  // 2. Plain-text numbered exam / WhatsApp paste (auto-detected if lines start with "1." / "Q1." and "Ans:")
+  if (/^(?:Q\.?\s*1|1)[\.\)\:]\s+/im.test(txt) && /(?:Ans(?:wer)?|Correct|उत्तर)\s*[\:\-\=]/i.test(txt)) {
+    var pt = otParsePlainTextQuestions(txt);
+    if (pt.length) return { questions: pt, errors: [] };
+  }
+  // 3. CSV / TSV support (uses existing RFC-4180 parseCSV from students-ops.js if available)
   var grid = typeof parseCSV === 'function' ? parseCSV(txt) : txt.split(/\r?\n/).map(function (l) { return l.split(','); });
   if (!grid.length) return { questions: [], errors: ['No rows found'] };
   var firstRow = grid[0].map(function (c) { return otNormText(c); });
@@ -191,17 +284,14 @@ function parseBulkQuestions(rawText) {
         optB: col(['optb', 'b', 'option b', 'option2']),
         optC: col(['optc', 'c', 'option c', 'option3']),
         optD: col(['optd', 'd', 'option d', 'option4']),
-        answer: col(['answer', 'correct', 'ans']),
+        answer: col(['answer', 'correct', 'ans', 'pairs']),
         marks: col(['marks', 'mark', 'points']) || '1'
       };
     } else if (r.length >= 7) {
-      // type, question, optA, optB, optC, optD, answer [, marks]
       obj = { type: r[0], q: r[1], optA: r[2], optB: r[3], optC: r[4], optD: r[5], answer: r[6], marks: r[7] || '1' };
     } else if (r.length === 6) {
-      // question, optA, optB, optC, optD, answer
       obj = { type: 'mcq', q: r[0], optA: r[1], optB: r[2], optC: r[3], optD: r[4], answer: r[5], marks: '1' };
     } else if (r.length >= 3) {
-      // type, question, answer [, marks]
       obj = { type: r[0], q: r[1], answer: r[2], marks: r[3] || '1' };
     } else {
       errors.push('Row ' + (i + 1) + ': too few columns');
@@ -218,9 +308,10 @@ function otDownloadTemplate() {
   var rows = [
     ['type', 'question', 'optA', 'optB', 'optC', 'optD', 'answer', 'marks'],
     ['mcq', 'What is the capital of India?', 'Mumbai', 'New Delhi', 'Kolkata', 'Chennai', 'B', '1'],
-    ['mcq', 'Which planet is known as the Red Planet?', 'Venus', 'Jupiter', 'Mars', 'Saturn', 'C', '1'],
     ['fill', 'Water boils at ___ degrees Celsius.', '', '', '', '', '100', '1'],
-    ['tf', 'The Sun rises in the East.', '', '', '', '', 'True', '1']
+    ['tf', 'The Sun rises in the East.', '', '', '', '', 'True', '1'],
+    ['match', 'Match the states with their capitals', '', '', '', '', 'Bihar=Patna|Maharashtra=Mumbai|UP=Lucknow', '3'],
+    ['short', 'Explain photosynthesis in one sentence.', '', '', '', '', 'sunlight|chlorophyll|food', '2']
   ];
   if (typeof downloadCSV === 'function') downloadCSV('school-saathi-online-test-template.csv', rows);
   if (typeof toast === 'function') toast(otHi() ? 'टेम्पलेट डाउनलोड हो गया' : 'CSV template downloaded');
@@ -370,6 +461,10 @@ function otAddSingleQuestion() {
     rawObj.answer = $('otQAnsMcq') ? $('otQAnsMcq').value : 'A';
   } else if (type === 'tf') {
     rawObj.answer = $('otQAnsTf') ? $('otQAnsTf').value : 'True';
+  } else if (type === 'match') {
+    rawObj.pairs = otParseMatchPairs($('otQAnsMatch') ? $('otQAnsMatch').value : '');
+  } else if (type === 'short') {
+    rawObj.answer = $('otQAnsShort') ? $('otQAnsShort').value.trim() : '';
   } else {
     rawObj.answer = $('otQAnsFill') ? $('otQAnsFill').value.trim() : '';
   }
@@ -504,13 +599,23 @@ function otStartTest(id) {
   otStartTimer();
 }
 
+function otSetMatchAnswer(qId, pairIdx, val) {
+  if (!otState.answers[qId] || typeof otState.answers[qId] !== 'object') otState.answers[qId] = {};
+  otState.answers[qId][pairIdx] = val;
+  otSetAnswer(qId, otState.answers[qId]);
+}
+
 function otSetAnswer(qId, val) {
   otState.answers[qId] = val;
   var prog = $('otAnsProg');
   if (prog && otState.takingId) {
     var testObj = (db.onlineTests || []).find(function (x) { return x.id === otState.takingId; });
     if (testObj) {
-      var ansCnt = Object.keys(otState.answers).filter(function (k) { return String(otState.answers[k] || '').trim() !== ''; }).length;
+      var ansCnt = Object.keys(otState.answers).filter(function (k) {
+        var v = otState.answers[k];
+        if (v && typeof v === 'object') return Object.keys(v).some(function (pk) { return String(v[pk] || '').trim() !== ''; });
+        return String(v || '').trim() !== '';
+      }).length;
       prog.textContent = ansCnt + '/' + testObj.questions.length;
     }
   }
@@ -557,7 +662,11 @@ function otRenderEditor(hi) {
   }).join('');
   var qListHtml = d.questions.length
     ? d.questions.map(function (q, idx) {
-        var typeLbl = q.type === 'fill' ? (hi ? 'रिक्त स्थान' : 'Fill in Blank') : q.type === 'tf' ? (hi ? 'सही/गलत' : 'True/False') : 'MCQ';
+        var typeLbl = q.type === 'fill' ? (hi ? 'रिक्त स्थान' : 'Fill in Blank')
+          : q.type === 'tf' ? (hi ? 'सही/गलत' : 'True/False')
+          : q.type === 'match' ? (hi ? 'मिलान करें' : 'Match Following')
+          : q.type === 'short' ? (hi ? 'लघु उत्तर' : 'Short Answer')
+          : 'MCQ';
         var optsHtml = q.type === 'mcq' && q.options.length
           ? '<div class="ot-q-opts">' + q.options.map(function (o, oi) { return '<span><b>' + String.fromCharCode(65 + oi) + '.</b> ' + esc(o) + '</span>'; }).join('') + '</div>'
           : '';
@@ -596,7 +705,11 @@ function otRenderEditor(hi) {
       '<button type="button" class="btn ai-gold-btn sm" onclick="otSyncDraftMeta();otState.showBulkBox=!otState.showBulkBox;renderPage()">📥 ' + (hi ? 'बल्क इम्पोर्ट (CSV / JSON)' : 'Bulk Import (CSV / JSON)') + '</button></div>' +
       '<div class="form-grid mt-8">' +
         '<div class="field"><label>' + (hi ? 'प्रकार' : 'Type') + '</label><select id="otQType" onchange="otToggleQTypeFields(this.value)">' +
-          '<option value="mcq">MCQ (Multiple Choice)</option><option value="fill">' + (hi ? 'रिक्त स्थान (Fill in Blank)' : 'Fill in the Blank') + '</option><option value="tf">' + (hi ? 'सही / गलत (True / False)' : 'True / False') + '</option>' +
+          '<option value="mcq">MCQ (Multiple Choice)</option>' +
+          '<option value="fill">' + (hi ? 'रिक्त स्थान (Fill in Blank)' : 'Fill in the Blank') + '</option>' +
+          '<option value="tf">' + (hi ? 'सही / गलत (True / False)' : 'True / False') + '</option>' +
+          '<option value="match">' + (hi ? 'मिलान करें (Match the Following)' : 'Match the Following') + '</option>' +
+          '<option value="short">' + (hi ? 'लघु / वर्णनात्मक उत्तर (Short Answer)' : 'Short / Descriptive Answer') + '</option>' +
         '</select></div>' +
         '<div class="field"><label>' + (hi ? 'अंक' : 'Marks') + '</label><input id="otQMarks" type="number" min="1" max="50" value="1"></div>' +
       '</div>' +
@@ -610,6 +723,8 @@ function otRenderEditor(hi) {
       '</div>' +
       '<div id="otFillFields" class="field mt-8 hidden"><label>' + (hi ? 'सही उत्तर (एक से ज़्यादा के लिए | लगाएँ)' : 'Correct Answer (separate alternatives with |)') + '</label><input id="otQAnsFill" placeholder="e.g. New Delhi|Delhi"></div>' +
       '<div id="otTfFields" class="field mt-8 hidden"><label>' + (hi ? 'सही उत्तर' : 'Correct Answer') + '</label><select id="otQAnsTf"><option value="True">True / सही</option><option value="False">False / गलत</option></select></div>' +
+      '<div id="otMatchFields" class="field mt-8 hidden"><label>' + (hi ? 'जोड़ियाँ लिखें (हर लाइन पर Left = Right)' : 'Match Pairs (one per line: Left = Right)') + '</label><textarea id="otQAnsMatch" rows="4" placeholder="Bihar = Patna&#10;Maharashtra = Mumbai&#10;UP = Lucknow"></textarea></div>' +
+      '<div id="otShortFields" class="field mt-8 hidden"><label>' + (hi ? 'मुख्य शब्द / मॉडल उत्तर (वैकल्पिक, | से अलग करें)' : 'Keywords / Model Answer (optional, separate with |)') + '</label><input id="otQAnsShort" placeholder="e.g. sunlight|chlorophyll"></div>' +
       '<div class="mt-10"><button type="button" class="btn" onclick="otAddSingleQuestion()">+ ' + (hi ? 'यह प्रश्न जोड़ें' : 'Add This Question') + '</button></div>' +
     '</div>' +
     bulkPanel +
@@ -620,6 +735,8 @@ function otToggleQTypeFields(val) {
   if ($('otMcqFields')) $('otMcqFields').classList.toggle('hidden', val !== 'mcq');
   if ($('otFillFields')) $('otFillFields').classList.toggle('hidden', val !== 'fill');
   if ($('otTfFields')) $('otTfFields').classList.toggle('hidden', val !== 'tf');
+  if ($('otMatchFields')) $('otMatchFields').classList.toggle('hidden', val !== 'match');
+  if ($('otShortFields')) $('otShortFields').classList.toggle('hidden', val !== 'short');
 }
 
 function otRenderReview(subId, hi) {
@@ -685,6 +802,18 @@ function otRenderRunner(testId, hi) {
     var inputHtml = '';
     if (q.type === 'fill') {
       inputHtml = '<input type="text" class="ot-fill-inp" value="' + esc(curVal) + '" placeholder="' + (hi ? 'अपना उत्तर लिखें…' : 'Type your answer…') + '" oninput="otSetAnswer(\'' + esc(qid) + '\', this.value)">';
+    } else if (q.type === 'short') {
+      inputHtml = '<textarea rows="3" class="w-full" placeholder="' + (hi ? 'अपना उत्तर विस्तार से लिखें…' : 'Write your answer here…') + '" oninput="otSetAnswer(\'' + esc(qid) + '\', this.value)">' + esc(curVal) + '</textarea>';
+    } else if (q.type === 'match') {
+      var pairs = Array.isArray(q.pairs) && q.pairs.length ? q.pairs : otParseMatchPairs(q.answer);
+      var rightOpts = pairs.map(function (p) { return p.right; }).slice().sort();
+      var curMap = (curVal && typeof curVal === 'object') ? curVal : {};
+      inputHtml = '<div class="ot-match-grid">' + pairs.map(function (p, pi) {
+        var sel = curMap[pi] || '';
+        return '<div class="ot-match-row"><b>' + esc(p.left) + '</b><select onchange="otSetMatchAnswer(\'' + esc(qid) + '\',' + pi + ',this.value)"><option value="">— ' + (hi ? 'चुनें' : 'Select') + ' —</option>' +
+          rightOpts.map(function (ro) { return '<option value="' + esc(ro) + '" ' + (sel === ro ? 'selected' : '') + '>' + esc(ro) + '</option>'; }).join('') +
+        '</select></div>';
+      }).join('') + '</div>';
     } else if (q.type === 'tf') {
       inputHtml = '<div class="ot-tf-row">' +
         ['True', 'False'].map(function (v) {

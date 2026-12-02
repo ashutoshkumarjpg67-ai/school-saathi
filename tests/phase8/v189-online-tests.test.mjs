@@ -123,3 +123,39 @@ test('v189: SQL 72 defines ss_online_tests and ss_test_submissions with RLS and 
   assert.match(sql, /alter table public\.ss_online_tests enable row level security/i);
   assert.match(sql, /alter table public\.ss_test_submissions enable row level security/i);
 });
+
+test('v190: Match the Following, Short Answer, and Plain-Text/WhatsApp exam paste import & auto-grade', () => {
+  const ctx = createAppContext();
+  const out = JSON.parse(ctx.run(`(() => {
+    var pt = parseBulkQuestions([
+      '1. Which gas do plants absorb?',
+      'A) Oxygen',
+      'B) Carbon Dioxide',
+      'C) Nitrogen',
+      'D) Hydrogen',
+      'Ans: B',
+      '2. Boiling point of water in Celsius?',
+      'Ans: 100'
+    ].join('\\n'));
+
+    var csvAll = parseBulkQuestions([
+      'type,question,optA,optB,optC,optD,answer,marks',
+      'match,Match states with capitals,,,,,Bihar=Patna|UP=Lucknow|Maharashtra=Mumbai,3',
+      'short,Define photosynthesis,,,,,sunlight|chlorophyll,2'
+    ].join('\\n'));
+
+    var graded = gradeOnlineTest({ questions: csvAll.questions }, {
+      [csvAll.questions[0].id]: { 0: 'Patna', 1: 'Lucknow', 2: 'Wrong' },
+      [csvAll.questions[1].id]: 'Plants make food using sunlight and water.'
+    });
+
+    return JSON.stringify({ ptCount: pt.questions.length, pt0Type: pt.questions[0].type, pt1Type: pt.questions[1].type, csvCount: csvAll.questions.length, score: graded.score, total: graded.totalMarks });
+  })()`));
+
+  assert.equal(out.ptCount, 2);
+  assert.equal(out.pt0Type, 'mcq');
+  assert.equal(out.pt1Type, 'fill');
+  assert.equal(out.csvCount, 2);
+  assert.equal(out.score, 4); // 2/3 of 3 marks = 2 + 2 marks for short answer = 4
+  assert.equal(out.total, 5);
+});

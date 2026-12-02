@@ -958,6 +958,9 @@ html,body,.app,.main{overflow-x:hidden;max-width:100%}
 .ot-opt-card.on{border-color:var(--blue);background:var(--blue-50);font-weight:700}
 .ot-opt-card input{accent-color:var(--blue);width:16px;height:16px;flex:none}
 .ot-fill-inp{width:100%;max-width:420px}
+.ot-match-grid{display:flex;flex-direction:column;gap:8px}
+.ot-match-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg-soft);flex-wrap:wrap}
+.ot-match-row select{min-width:180px;flex:0 1 240px}
 [data-theme="dark"] .ot-q-item,[data-theme="dark"] .ot-opt-card{background:#161F30;border-color:var(--border-2)}
 [data-theme="dark"] .ot-opt-card.on{background:rgba(99,102,241,.2);border-color:#818CF8}
 [data-theme="dark"] .ot-timer{background:rgba(99,102,241,.2);color:#C7D2FE}
