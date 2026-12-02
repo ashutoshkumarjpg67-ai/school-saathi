@@ -296,18 +296,26 @@ function aiToggleVoice(targetInputId) {
   if (_now - _aiVoiceLastToggle < 400) return;
   _aiVoiceLastToggle = _now;
   if (aiState.listening) {
+    // v199: if user taps Stop after speaking, preserve & submit captured speech instead of discarding it
+    var captured = String(aiState.interimText || '').trim();
+    if (!captured) {
+      var curInp = $(targetInputId || 'aiChatInput') || $('aiChatInput') || $('aiOmniInput');
+      if (curInp && curInp.value) captured = String(curInp.value).trim();
+    }
     aiStopVoice();
-    if (typeof renderPage === 'function') renderPage();
+    if (captured) aiSubmitPrompt(captured);
+    else if (typeof renderPage === 'function') renderPage();
     return;
   }
   var SR = (typeof window !== 'undefined') && (window.SpeechRecognition || window.webkitSpeechRecognition);
   if (!SR) {
     if (typeof toast === 'function') {
-      toast(hi ? 'इस ब्राउज़र में वॉइस इनपुट उपलब्ध नहीं है — कृपया टाइप करके पूछें।' : 'Voice input is not supported in this browser — please type your command.');
+      toast(hi ? 'इस ब्राउज़र में वॉइस इनपुट उपलब्ध नहीं है — कृपया Chrome/Edge इस्तेमाल करें या टाइप करें।' : 'Voice input is not supported in this browser — please use Chrome/Edge or type.');
     }
     return;
   }
   aiStopSpeak();
+  if (aiState.tab !== 'chat') aiState.tab = 'chat';
   try {
     var rec = new SR();
     _aiRecognition = rec;
@@ -317,9 +325,6 @@ function aiToggleVoice(targetInputId) {
     rec.maxAlternatives = 1;
 
     var finalTranscript = '';
-    aiState.listening = true;
-    aiState.interimText = '';
-    if (typeof renderPage === 'function') renderPage();
 
     rec.onresult = function (ev) {
       var interim = '';
@@ -341,9 +346,16 @@ function aiToggleVoice(targetInputId) {
       aiStopVoice();
       if (typeof renderPage === 'function') renderPage();
       if (code !== 'aborted' && typeof toast === 'function') {
-        toast(code === 'not-allowed'
-          ? (hi ? 'कृपया ब्राउज़र में माइक (Microphone) की अनुमति दें।' : 'Please allow Microphone permission in your browser.')
-          : (hi ? 'आवाज़ साफ़ नहीं सुनी गई — कृपया दोबारा बोलें।' : 'Could not hear clearly — please try again.'));
+        var msg = (code === 'not-allowed' || code === 'service-not-allowed')
+          ? (hi ? 'कृपया ब्राउज़र एड्रेस बार में माइक (Microphone) की अनुमति Allow करें।' : 'Please allow Microphone permission in your browser address bar.')
+          : code === 'audio-capture'
+          ? (hi ? 'माइक किसी दूसरे ऐप/कॉल में व्यस्त है या उपलब्ध नहीं है।' : 'Microphone is busy in another app/call or not available.')
+          : code === 'network'
+          ? (hi ? 'वॉइस पहचान के लिए इंटरनेट कनेक्शन ज़रूरी है।' : 'Voice recognition requires an active internet connection.')
+          : code === 'no-speech'
+          ? (hi ? 'कोई आवाज़ सुनाई नहीं दी — माइक दबाकर साफ़ बोलें।' : 'No speech detected — tap Speak and talk clearly.')
+          : (hi ? 'वॉइस इनपुट त्रुटि (' + code + ') — कृपया दोबारा बोलें।' : 'Voice input error (' + code + ') — please try again.');
+        toast(msg);
       }
     };
 
@@ -357,11 +369,15 @@ function aiToggleVoice(targetInputId) {
       }
     };
 
+    // v199: start recognition FIRST inside the synchronous click gesture before renderPage() rebuilds DOM
     rec.start();
+    aiState.listening = true;
+    aiState.interimText = '';
+    if (typeof renderPage === 'function') renderPage();
   } catch (eStart) {
     aiStopVoice();
     if (typeof renderPage === 'function') renderPage();
-    if (typeof toast === 'function') toast(hi ? 'माइक शुरू नहीं हो सका।' : 'Could not start microphone.');
+    if (typeof toast === 'function') toast(hi ? 'माइक शुरू नहीं हो सका — कृपया ब्राउज़र में माइक अनुमति जाँचें।' : 'Could not start microphone — please check browser mic permission.');
   }
 }
 
