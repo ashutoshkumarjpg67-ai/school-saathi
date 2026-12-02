@@ -158,8 +158,8 @@ describe('issue 13 — no marks means "—", never "0%"; missing fields show "�
     const app = loginSchool(appWithDom(), true);
     freshTwoStudents(app);
     const dir = app.run('studentsPage()');
-    // Test Kumar's row: father cell and phone cell are both dashes.
-    assert.ok(dir.includes('<td>—</td><td>—</td>'), 'missing father + phone must render as dashes in the directory');
+    // Test Kumar's row: father cell and phone cell are both dashes (allow data-label for mobile cards).
+    assert.match(dir, /<td[^>]*>—<\/td><td[^>]*>—<\/td>/, 'missing father + phone must render as dashes in the directory');
     const prof = app.run(`studentProfilePage('s1')`);
     assert.ok(!prof.includes('<b>' + app.run(`t('fGuardian')`) + '</b><span></span>'), 'guardian must not render blank');
     assert.ok(!prof.includes('<b>' + app.run(`t('fPhone')`) + '</b><span></span>'), 'phone must not render blank');

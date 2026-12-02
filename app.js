@@ -35,7 +35,7 @@
 'use strict';
 
 /* ================= constants ================= */
-var APP_VERSION = 186;
+var APP_VERSION = 187;
 var DB_KEY = 'schoolSaathiDBv1';
 var SESSION_KEY = 'schoolSaathiSession';
 var SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // Phase 1 (CR-1/H-1): absolute max age of a local session — 30 days from the interactive login.
@@ -6391,6 +6391,8 @@ function toggleLang() {
 /* ================= auth & shell ================= */
 function showView(which) {
   hideTip();
+  var splash = $('bootSplash');
+  if (splash) splash.classList.add('hidden');
   ['login', 'app'].forEach(function (id) { $(id).classList.toggle('hidden', id !== which); });
   window.scrollTo(0, 0);
 }
@@ -8760,6 +8762,24 @@ function schoolDashboard() {
     var when = relTime(a.ts);
     return '<div class="act"><div class="ic" style="background:var(--' + ic.bg + '-soft)">' + ic.icon + '</div><div><b>' + esc(a.action) + '</b><span>' + esc(a.details || '') + ' • ' + esc(a.actor || '') + (when ? ' • ' + esc(when) : '') + '</span></div></div>';
   }).join('');
+  // v187: if auditLog is empty, derive up to 5 real recent events from collected fees & notices (zero fake data)
+  if (!acts) {
+    var liveFeed = [];
+    (db.feeRecords || []).forEach(function (r) {
+      if (r && r.status === 'Collected' && r.date) {
+        liveFeed.push({ ts: String(r.date), bg: 'green', icon: '💰', title: 'Fee Collected', detail: (r.student || 'Student') + ' • ' + inr(r.amount || 0) + (r.cls ? ' (' + r.cls + ')' : '') });
+      }
+    });
+    (db.notices || []).forEach(function (n) {
+      if (n && !n.deleted && n.title) {
+        liveFeed.push({ ts: String(n.date || n.createdAt || '').slice(0, 10), bg: 'blue', icon: '📢', title: 'Notice Published', detail: n.title });
+      }
+    });
+    liveFeed.sort(function (a, b) { return a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0; });
+    acts = liveFeed.slice(0, 5).map(function (item) {
+      return '<div class="act"><div class="ic act-ic-' + item.bg + '">' + item.icon + '</div><div><b>' + esc(item.title) + '</b><span>' + esc(item.detail) + (item.ts ? ' • ' + esc(item.ts) : '') + '</span></div></div>';
+    }).join('');
+  }
   var logoHtml = db.profile.logo ? '<img class="dash-logo" src="' + esc(sbDisplayPhoto(db.profile.logo)) + '" alt="" onerror="this.remove()">' : '';
   return '<div class="page-head"><div class="prof-head">' + logoHtml + '<div><h2>' + t('schoolDashboard') + '</h2><p>' + esc(db.profile.name) + (db.profile.city ? ', ' + esc(db.profile.city) : '') + '</p></div></div>' + // v148 (bug 3): no city, no ", " — same guard as the sidebar
     '<div class="toolbar"><button class="btn sm" onclick="downloadReportCSV(\'fees\')">⬇ ' + t('downloadReport') + '</button></div></div>' +
@@ -8909,11 +8929,11 @@ function studentsPage() {
     var fs = studentFeeStatus(s.id);
     var stt = s.status || 'Active';
     var badgeCls = stt === 'Active' ? 'green' : stt === 'Inactive' ? 'grey' : stt === 'Draft' ? 'blue' : 'red';
-    return '<tr>' + ((isTeacher || isPrincipal) ? '' : '<td class="sel-col"><input type="checkbox" ' + ((state.stuSel || {})[s.id] ? 'checked' : '') + ' onchange="toggleStuSel(\'' + s.id + '\', this.checked)" aria-label="' + esc(s.name) + '"></td>') + '<td>' + avatarHTML(s.photo, s.name, 'mini-avatar') + '<button class="linklike" onclick="openStudentProfile(\'' + s.id + '\')">' + esc(s.name) + '</button></td>' +
-      '<td>' + esc(s.numPending ? t('sbNumAssigning') : (s.admissionNo || '—')) + '</td><td>' + esc(s.cls) + '</td><td>' + s.roll + '</td><td>' + esc(s.fatherName || s.guardian || '—') + '</td><td>' + esc(s.phone || '—') + '</td><td>' + studentAttPct(s) + '%</td>' +
-      (isTeacher ? '' : '<td><span class="badge ' + (fs === 'Paid' ? 'green' : fs === 'Pending' ? 'orange' : 'grey') + '">' + fs + '</span></td>') +
-      '<td><span class="badge ' + badgeCls + '">' + stt + '</span></td>' +
-      ((isTeacher || isPrincipal) ? '' : '<td><button class="btn ghost sm" onclick="stuActions(\'' + s.id + '\')">⋮ ' + t('actionsW') + '</button></td>') + '</tr>';
+    return '<tr>' + ((isTeacher || isPrincipal) ? '' : '<td class="sel-col" data-label="Select"><input type="checkbox" ' + ((state.stuSel || {})[s.id] ? 'checked' : '') + ' onchange="toggleStuSel(\'' + s.id + '\', this.checked)" aria-label="' + esc(s.name) + '"></td>') + '<td data-label="' + esc(t('thName')) + '">' + avatarHTML(s.photo, s.name, 'mini-avatar') + '<button class="linklike" onclick="openStudentProfile(\'' + s.id + '\')">' + esc(s.name) + '</button></td>' +
+      '<td data-label="' + esc(t('thAdmNo')) + '">' + esc(s.numPending ? t('sbNumAssigning') : (s.admissionNo || '—')) + '</td><td data-label="' + esc(t('thClass')) + '">' + esc(s.cls) + '</td><td data-label="' + esc(t('thRoll')) + '">' + s.roll + '</td><td data-label="' + esc(t('thFather')) + '">' + esc(s.fatherName || s.guardian || '—') + '</td><td data-label="' + esc(t('thPhone')) + '">' + esc(s.phone || '—') + '</td><td data-label="' + esc(t('thAtt')) + '">' + studentAttPct(s) + '%</td>' +
+      (isTeacher ? '' : '<td data-label="' + esc(t('thFee')) + '"><span class="badge ' + (fs === 'Paid' ? 'green' : fs === 'Pending' ? 'orange' : 'grey') + '">' + fs + '</span></td>') +
+      '<td data-label="' + esc(t('thStatus')) + '"><span class="badge ' + badgeCls + '">' + stt + '</span></td>' +
+      ((isTeacher || isPrincipal) ? '' : '<td data-label="' + esc(t('actionsW')) + '"><button class="btn ghost sm" onclick="stuActions(\'' + s.id + '\')">⋮ ' + t('actionsW') + '</button></td>') + '</tr>';
   }).join('');
   var opt = function (vals, cur, allLabel) {
     return ['All'].concat(vals).map(function (v) {
@@ -8952,7 +8972,7 @@ function studentsPage() {
     '<div class="type-row"><b>' + t('stGirls') + '</b><span>' + st.girls + '</span></div>' +
     '<div class="type-row"><b>' + t('stNotSpec') + '</b><span>' + st.unspec + '</span></div></div></div></div></div>') +
     ((selCount && !isTeacher) ? '<div class="card id-bulk-bar"><span><b>' + selCount + '</b> ' + t('promoSelected') + '</span><span class="row-flex"><button class="btn" onclick="printIdCardsBulk()">🪪 ' + t('idcPrintCards') + ' (' + selCount + ')</button><button class="btn ghost sm" onclick="clearStuSel()">' + t('idcClearSel') + '</button></span></div>' : '') +
-    '<div class="card mt-16"><div class="tbl-wrap"><table><thead><tr>' +
+    '<div class="card mt-16"><div class="tbl-wrap stu-list-tbl"><table><thead><tr>' +
     (isTeacher || isPrincipal ? '' : '<th class="sel-col"><input type="checkbox" ' + (allPageSel ? 'checked' : '') + ' onchange="toggleStuSelAll(this.checked)" aria-label="' + t('idcSelectAll') + '"></th>') + // v88: the select-all checkbox hides for a principal too
     '<th onclick="sortStu(\'name\')" class="pointer">' + t('thName') + sortArrow('name') + '</th>' +
     '<th>' + t('thAdmNo') + '</th>' +

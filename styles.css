@@ -868,5 +868,50 @@ html,body,.app,.main{overflow-x:hidden;max-width:100%}
 .ai-mini-stat{padding:12px 14px}
 .ai-mini-stat .val{font-size:19px;overflow-wrap:anywhere}
 
+/* v187: Instant Boot Splash, Responsive Card Tables, Topbar/Search Polish & Crisp SVG Icons */
+.boot-splash{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#F8FAFC 0%,#EEF2FF 100%);padding:20px}
+.boot-card{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}
+.boot-logo{width:68px;height:68px;border-radius:18px;background:linear-gradient(135deg,#1E205E,#2B2D7B);display:flex;align-items:center;justify-content:center;box-shadow:0 10px 28px rgba(43,45,123,.22)}
+.boot-brand{font-size:22px;font-weight:800;color:#1E205E;letter-spacing:-.02em}
+.boot-brand span{color:#D97706}
+.boot-sub{font-size:12.5px;color:#64748B;font-weight:500}
+.boot-bar{width:140px;height:4px;border-radius:999px;background:rgba(43,45,123,.14);overflow:hidden;margin-top:6px}
+.boot-bar span{display:block;width:45%;height:100%;border-radius:999px;background:linear-gradient(90deg,#2B2D7B,#F59E0B);animation:bootSlide 1.1s ease-in-out infinite}
+@keyframes bootSlide{0%{transform:translateX(-110%)}100%{transform:translateX(240%)}}
+[data-theme="dark"] .boot-splash{background:linear-gradient(160deg,#0B1120 0%,#111827 100%)}
+[data-theme="dark"] .boot-brand{color:#F8FAFC}
+[data-theme="dark"] .boot-sub{color:#94A3B8}
+
+/* Topbar title & fluid search inputs (prevent mid-word truncation) */
+.topbar>div{min-width:0;flex:0 1 auto}
+.topbar h1{min-width:0;max-width:none}
+.toolbar input.minw-200{flex:1 1 220px;min-width:180px}
+
+/* Crisp inline SVG icons inside AI Command Center buttons */
+.act-ic-green{background:var(--green-soft)}
+.act-ic-blue{background:var(--blue-soft)}
+.ai-ic-svg{width:14px;height:14px;display:inline-block;vertical-align:-2px;flex:none;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ai-mini-btn,.ai-mic-btn,.ai-gold-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px}
+
+/* Mobile & Tablet Card View for wide Student Management & Fees tables (no horizontal scroll) */
+@media (max-width:900px){
+  .stu-list-tbl,.fee-list-tbl{overflow-x:visible}
+  .stu-list-tbl table,.fee-list-tbl table{min-width:0!important;width:100%;border-collapse:separate;border-spacing:0}
+  .stu-list-tbl thead,.fee-list-tbl thead{display:none}
+  .stu-list-tbl tbody,.fee-list-tbl tbody{display:flex;flex-direction:column;gap:10px}
+  .stu-list-tbl tbody tr,.fee-list-tbl tbody tr{display:block;border:1px solid var(--border);border-radius:12px;padding:10px 12px;background:var(--card);box-shadow:0 1px 4px rgba(15,23,42,.04)}
+  .stu-list-tbl tbody tr td,.fee-list-tbl tbody tr td{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 0;border:0;border-bottom:1px dashed var(--border);text-align:right;white-space:normal;font-size:13px}
+  .stu-list-tbl tbody tr td:last-child,.fee-list-tbl tbody tr td:last-child{border-bottom:0;padding-bottom:2px}
+  .stu-list-tbl tbody tr td[data-label]::before,.fee-list-tbl tbody tr td[data-label]::before{content:attr(data-label);font-size:11.5px;font-weight:700;color:var(--muted);text-align:left;flex:0 0 auto}
+  .stu-list-tbl tbody tr td[colspan],.fee-list-tbl tbody tr td[colspan]{display:block;text-align:center;border-bottom:0}
+  .stu-list-tbl tbody tr td[colspan]::before,.fee-list-tbl tbody tr td[colspan]::before{content:none}
+  .stu-list-tbl tbody tr td .btn,.fee-list-tbl tbody tr td .btn{min-height:38px}
+  .fee-list-tbl .fee-act-btns{justify-content:flex-end;flex-wrap:wrap}
+}
+@media (max-width:760px){
+  .btn,.btn.sm,.ai-mini-btn,.ai-mic-btn,.ai-voice-lang{min-height:40px}
+}
+
+
 /* v186: topbar sync chip removed — sync status + Sync now live in
    Settings → Server Backup only. */

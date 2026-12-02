@@ -197,13 +197,14 @@ function sbEduNovaDashWidgets() {
     if (typeof db === 'undefined' || !db) return '';
     var stus = (db.students || []).filter(function (s) { return s && !s.deleted; });
     var recent = stus.slice().sort(function (a, b) {
-      var da = a.admDate || a.createdAt || '', db2 = b.admDate || b.createdAt || '';
+      var da = a.admissionDate || a.admDate || a.createdAt || '', db2 = b.admissionDate || b.admDate || b.createdAt || '';
       return da < db2 ? 1 : (da > db2 ? -1 : 0);
     }).slice(0, 4);
     var recHtml = recent.length
       ? '<div class="tbl-wrap"><table><thead><tr><th>' + esc(t('thStudent')) + '</th><th>' + esc(t('thClass')) + '</th><th>' + esc(t('thDate')) + '</th></tr></thead><tbody>' +
         recent.map(function (s) {
-          return '<tr><td><b>' + esc(s.name || '—') + '</b></td><td>' + esc(s.cls || '—') + '</td><td>' + esc((s.admDate || '—').slice(0, 10)) + '</td></tr>';
+          var dtStr = String(s.admissionDate || s.admDate || s.createdAt || '—').slice(0, 10);
+          return '<tr><td><b>' + esc(s.name || '—') + '</b></td><td>' + esc(s.cls || '—') + '</td><td class="nowrap">' + esc(dtStr) + '</td></tr>';
         }).join('') + '</tbody></table></div>'
       : '<p class="muted">No admissions recorded yet.</p>';
 

@@ -330,7 +330,7 @@ function aiToggleVoice(targetInputId) {
       }
       var liveText = (finalTranscript + interim).trim();
       aiState.interimText = liveText;
-      var el = $(targetInputId || 'aiChatInput') || $('aiOmniInput');
+      var el = $(targetInputId || 'aiChatInput') || $('aiChatInput') || $('aiOmniInput');
       if (el) el.value = liveText;
       var stEl = $('aiVoiceStatusText');
       if (stEl) stEl.textContent = liveText || (hi ? 'सुन रहा है… बोलिए' : 'Listening… speak now');
@@ -873,9 +873,18 @@ function aiActionLabel(actionType, hi) {
   return map[actionType] || String(actionType || 'Action').replace(/_/g, ' ');
 }
 
+function aiIconSvg(kind) {
+  if (kind === 'mic') return '<svg class="ai-ic-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="8" y1="22" x2="16" y2="22"/></svg>';
+  if (kind === 'stop') return '<svg class="ai-ic-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
+  if (kind === 'vol') return '<svg class="ai-ic-svg" viewBox="0 0 24 24" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9 9 0 0 1 0 14"/></svg>';
+  if (kind === 'mute') return '<svg class="ai-ic-svg" viewBox="0 0 24 24" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
+  if (kind === 'copy') return '<svg class="ai-ic-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+  return '';
+}
+
 function aiVoiceControlsHtml(inputId, hi) {
   var vLang = aiGetVoiceLang();
-  var micLbl = aiState.listening ? (hi ? '⏹ रोकें' : '⏹ Stop') : (hi ? '🎤 बोलें' : '🎤 Speak');
+  var micLbl = aiState.listening ? (aiIconSvg('stop') + (hi ? ' रोकें' : ' Stop')) : (aiIconSvg('mic') + (hi ? ' बोलें' : ' Speak'));
   var langLbl = vLang === 'hi-IN' ? 'हिंदी' : 'EN';
   return '<button type="button" class="ai-mic-btn' + (aiState.listening ? ' listening' : '') + '" onclick="aiToggleVoice(\'' + inputId + '\')" title="' + (hi ? 'बोलकर पूछें' : 'Speak your command') + '">' + micLbl + '</button>' +
     '<button type="button" class="ai-voice-lang" onclick="aiToggleVoiceLang()" title="' + (hi ? 'वॉइस भाषा बदलें' : 'Switch voice language') + '">' + langLbl + '</button>';
@@ -915,14 +924,14 @@ function aiCenterPage() {
 
   var hero = '<div class="ai-hero"><div><span class="ai-badge">✨ ENTERPRISE AI OS • VOICE + TEXT</span><h2>' + (hi ? 'School Saathi AI कमांड सेंटर' : 'School Saathi AI Command Center') + '</h2>' +
     '<p>' + (hi ? 'एक ही जगह से बोलकर (🎤 हिंदी/अंग्रेज़ी) या लिखकर कोई भी स्कूल काम करवाएँ — हर बदलाव आपकी अनुमति से ही लागू होगा।' : 'Speak (🎤 Hindi/English) or type from one place to run any school task — every write action requires your explicit approval.') + '</p></div>' +
-    '<div class="toolbar"><button type="button" class="btn ai-gold-btn" onclick="aiToggleVoice(\'aiOmniInput\')">🎤 ' + (hi ? 'बोलकर पूछें' : 'Speak Command') + '</button>' +
+    '<div class="toolbar"><button type="button" class="btn ai-gold-btn" onclick="aiToggleVoice(\'aiOmniInput\')">' + aiIconSvg('mic') + (hi ? ' बोलकर पूछें' : ' Speak Command') + '</button>' +
     '<button type="button" class="btn ghost btn-hero" onclick="aiSetTab(\'chat\')">💬 ' + (hi ? 'चैट खोलें' : 'Open Chat') + '</button></div></div>';
 
   var content = '';
   if (aiState.tab === 'chat') {
     var omniCard = '<div class="ai-omni-card">' +
-      '<div class="ai-omni-head"><div class="ai-omni-title">🎙️ ' + (hi ? 'एक ही जगह से बोलें या टाइप करें' : 'Speak or Type Anything — All Agents Auto-Routed') + '</div>' +
-      '<button type="button" class="ai-mini-btn" onclick="aiToggleAutoSpeak()">' + (aiState.autoSpeak ? '🔊 ' + (hi ? 'ऑटो-स्पीक चालू' : 'Auto-Speak ON') : '🔇 ' + (hi ? 'ऑटो-स्पीक बंद' : 'Auto-Speak OFF')) + '</button></div>' +
+      '<div class="ai-omni-head"><div class="ai-omni-title">' + aiIconSvg('mic') + ' ' + (hi ? 'एक ही जगह से बोलें या टाइप करें' : 'Speak or Type Anything — All Agents Auto-Routed') + '</div>' +
+      '<button type="button" class="ai-mini-btn" onclick="aiToggleAutoSpeak()">' + (aiState.autoSpeak ? aiIconSvg('vol') + ' ' + (hi ? 'ऑटो-स्पीक चालू' : 'Auto-Speak ON') : aiIconSvg('mute') + ' ' + (hi ? 'ऑटो-स्पीक बंद' : 'Auto-Speak OFF')) + '</button></div>' +
       '<form class="ai-omni-form" onsubmit="return aiSubmitOmni(event)">' +
         aiVoiceControlsHtml('aiOmniInput', hi) +
         '<input id="aiOmniInput" type="text" placeholder="' + (hi ? 'जैसे: "कल शीतकालीन अवकाश का नोटिस लिखो" या "कक्षा 8 के 10 MCQ बनाओ"…' : 'e.g. "Draft a winter holiday notice in Hindi & English" or "Give today\'s briefing"…') + '">' +
@@ -986,8 +995,8 @@ function aiCenterPage() {
             : '';
           var actions = !isU && ms.agent !== 'system'
             ? '<div class="ai-msg-actions">' +
-                '<button type="button" class="ai-mini-btn" onclick="aiSpeakMsg(' + idx + ')">' + (aiState.speakingIdx === idx ? '⏹ ' + (hi ? 'रोकें' : 'Stop') : '🔊 ' + (hi ? 'सुनें' : 'Listen')) + '</button>' +
-                '<button type="button" class="ai-mini-btn" onclick="aiCopyMsg(' + idx + ')">📋 ' + (hi ? 'कॉपी' : 'Copy') + '</button>' +
+                '<button type="button" class="ai-mini-btn" onclick="aiSpeakMsg(' + idx + ')">' + (aiState.speakingIdx === idx ? aiIconSvg('stop') + ' ' + (hi ? 'रोकें' : 'Stop') : aiIconSvg('vol') + ' ' + (hi ? 'सुनें' : 'Listen')) + '</button>' +
+                '<button type="button" class="ai-mini-btn" onclick="aiCopyMsg(' + idx + ')">' + aiIconSvg('copy') + ' ' + (hi ? 'कॉपी' : 'Copy') + '</button>' +
               '</div>'
             : '';
           var dtTag = ms.at ? ' · ' + esc(String(ms.at).slice(0, 10)) : '';
@@ -1005,7 +1014,7 @@ function aiCenterPage() {
       : (selAgent ? selAgent.ic + ' ' + (hi ? selAgent.hi : selAgent.en) : '');
     var chatCard = '<div class="card"><div class="head-row"><h3>💬 ' + (hi ? 'AI चैट (वॉइस + टेक्स्ट)' : 'AI Chat (Voice + Text)') + '</h3>' +
       '<div class="toolbar"><select class="ai-agent-select" aria-label="Select AI Agent" title="' + esc(selTitle) + '" onchange="aiState.agent=this.value">' + agentOpts + '</select>' +
-      '<button type="button" class="btn ghost sm" onclick="aiToggleAutoSpeak()">' + (aiState.autoSpeak ? '🔊 ON' : '🔇 OFF') + '</button>' +
+      '<button type="button" class="btn ghost sm" onclick="aiToggleAutoSpeak()">' + (aiState.autoSpeak ? aiIconSvg('vol') + ' ON' : aiIconSvg('mute') + ' OFF') + '</button>' +
       (aiState.messages.length && !staleConvBanner ? '<button type="button" class="btn ghost sm" onclick="aiNewChat()">+ ' + (hi ? 'नई चैट' : 'New Chat') + '</button>' : '') +
       '</div></div>' +
       staleConvBanner +
@@ -1028,7 +1037,11 @@ function aiCenterPage() {
       (histRows ? histRows : (aiState.messages.length ? '<p class="muted">' + aiState.messages.length + ' messages in current session.</p>' : '<div class="empty">' + (hi ? 'अभी कोई पिछली AI बातचीत नहीं है।' : 'No previous AI conversations yet.') + '</div>')) +
     '</div>';
 
-    content = omniCard + statsHtml + insightsStrip + quickSection + chatCard + historyCard;
+    // v187: single-focus input UX — when a conversation is active, omit the duplicate omniCard
+    // and lift chatCard to the top so there is only ONE Voice+Text input bar on screen.
+    content = aiState.messages.length
+      ? (chatCard + statsHtml + insightsStrip + quickSection + historyCard)
+      : (omniCard + statsHtml + insightsStrip + quickSection + chatCard + historyCard);
   } else if (aiState.tab === 'approvals') {
     var apprHtml = aiState.approvals.length
       ? aiState.approvals.map(function (ap) {
