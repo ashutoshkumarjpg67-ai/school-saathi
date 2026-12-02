@@ -912,6 +912,34 @@ html,body,.app,.main{overflow-x:hidden;max-width:100%}
   .btn,.btn.sm,.ai-mini-btn,.ai-mic-btn,.ai-voice-lang{min-height:40px}
 }
 
+/* v188: Profile Avatar Dropdown Menu in Topbar */
+.user-menu-wrap{position:relative;flex:none}
+.topbar .user-menu-trigger{display:inline-flex;align-items:center;gap:9px;padding:4px 10px 4px 5px;border-radius:999px;border:1px solid var(--border);background:var(--card);color:var(--text);cursor:pointer;text-align:left;transition:border-color .15s,background .15s,box-shadow .15s}
+.topbar .user-menu-trigger:hover,.topbar .user-menu-trigger[aria-expanded="true"]{border-color:var(--blue);box-shadow:0 2px 10px rgba(43,45,123,.1)}
+.user-menu-meta{display:flex;flex-direction:column;max-width:160px;min-width:0}
+.user-menu-meta b,.user-menu-meta span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.user-menu-chev{width:15px;height:15px;stroke:var(--muted);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none;transition:transform .15s}
+.topbar .user-menu-trigger[aria-expanded="true"] .user-menu-chev{transform:rotate(180deg)}
+.user-menu-drop{position:absolute;top:calc(100% + 8px);right:0;min-width:230px;background:var(--card);border:1px solid var(--border);border-radius:14px;padding:8px;box-shadow:0 12px 32px rgba(15,23,42,.14);z-index:60}
+.user-menu-head{padding:8px 10px 10px;border-bottom:1px solid var(--border);margin-bottom:6px}
+.user-menu-head b{display:block;font-size:13.5px;font-weight:700;color:var(--text);line-height:1.25}
+.user-menu-head span{display:block;font-size:12px;color:var(--muted);margin-top:2px}
+.user-menu-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 10px;border-radius:9px}
+.user-menu-row:hover{background:var(--bg-soft)}
+.user-menu-lbl{font-size:13px;font-weight:600;color:var(--text)}
+.user-menu-div{height:1px;background:var(--border);margin:6px 4px}
+.user-menu-logout{width:100%;display:flex;align-items:center;gap:8px;padding:9px 10px;border:0;border-radius:9px;background:transparent;color:#DC2626;font-size:13.5px;font-weight:700;cursor:pointer;text-align:left;transition:background .15s}
+.user-menu-logout:hover{background:rgba(220,38,38,.09)}
+[data-theme="dark"] .user-menu-drop{background:#111827;border-color:var(--border-2);box-shadow:0 14px 36px rgba(0,0,0,.45)}
+[data-theme="dark"] .user-menu-logout{color:#F87171}
+[data-theme="dark"] .user-menu-logout:hover{background:rgba(248,113,113,.14)}
+@media (max-width:760px){
+  .topbar .who.user-menu-trigger{display:inline-flex;padding:3px 7px 3px 3px;gap:5px}
+  .user-menu-meta{display:none}
+  .topbar .who .avatar{width:34px;height:34px;font-size:13px}
+}
+
+
 
 /* v186: topbar sync chip removed — sync status + Sync now live in
    Settings → Server Backup only. */

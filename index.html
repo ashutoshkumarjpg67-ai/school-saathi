@@ -27,22 +27,22 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
-<link rel="stylesheet" href="styles.css?v=187">
-<script src="qrgen.js?v=187" defer></script>
-<script src="js/bcrypt.js?v=187" defer></script>
-<script src="js/modules/crypto.js?v=187" defer></script>
-<script src="js/modules/vault.js?v=187" defer></script>
-<script src="js/modules/storage.js?v=187" defer></script>
-<script src="js/modules/realtime.js?v=187" defer></script>
-<script src="js/modules/turnstile.js?v=187" defer></script>
-<script src="js/modules/push.js?v=187" defer></script>
-<script src="js/modules/i18n.js?v=187" defer></script>
-<script src="app.js?v=187" defer></script>
-<script src="js/modules/students-ops.js?v=187" defer></script>
-<script src="js/modules/fees-ui.js?v=187" defer></script>
-<script src="js/modules/academics-ui.js?v=187" defer></script>
-<script src="js/modules/people-ui.js?v=187" defer></script>
-<script src="js/modules/certificates.js?v=187" defer></script></head>
+<link rel="stylesheet" href="styles.css?v=188">
+<script src="qrgen.js?v=188" defer></script>
+<script src="js/bcrypt.js?v=188" defer></script>
+<script src="js/modules/crypto.js?v=188" defer></script>
+<script src="js/modules/vault.js?v=188" defer></script>
+<script src="js/modules/storage.js?v=188" defer></script>
+<script src="js/modules/realtime.js?v=188" defer></script>
+<script src="js/modules/turnstile.js?v=188" defer></script>
+<script src="js/modules/push.js?v=188" defer></script>
+<script src="js/modules/i18n.js?v=188" defer></script>
+<script src="app.js?v=188" defer></script>
+<script src="js/modules/students-ops.js?v=188" defer></script>
+<script src="js/modules/fees-ui.js?v=188" defer></script>
+<script src="js/modules/academics-ui.js?v=188" defer></script>
+<script src="js/modules/people-ui.js?v=188" defer></script>
+<script src="js/modules/certificates.js?v=188" defer></script></head>
 <body>
 
 <!-- ============ BOOT SPLASH (v187) ============ -->
@@ -171,7 +171,7 @@
         <div id="sideSchoolInfo"></div>
         <label class="lbl-dim mt-10">Academic Session</label>
         <select id="sessionSel" onchange="changeSession(this.value)"></select>
-        <div class="mt-12">v187<br>© 2026 School Saathi</div>
+        <div class="mt-12">v188<br>© 2026 School Saathi</div>
       </div>
     </aside>
     <div class="main">
@@ -179,13 +179,32 @@
         <button class="hamburger" onclick="toggleSidebar(true)" aria-label="Menu">☰</button>
         <div class="top-titles"><h1 id="topTitle">Dashboard</h1><div class="crumb" id="topCrumb"></div></div>
         <div class="spacer"></div>
-        <div class="who">
-          <span class="avatar" id="whoAvatar">S</span>
-          <span><b id="whoName">—</b><span id="whoRole">—</span></span>
+        <div class="user-menu-wrap" id="userMenuWrap">
+          <button type="button" class="who user-menu-trigger" id="userMenuBtn" onclick="toggleUserMenu(event)" aria-haspopup="menu" aria-expanded="false" aria-controls="userMenuDrop" aria-label="Account menu">
+            <span class="avatar" id="whoAvatar">S</span>
+            <span class="user-menu-meta"><b id="whoName">—</b><span id="whoRole">—</span></span>
+            <svg class="user-menu-chev" viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 7.5L10 12l4.5-4.5"/></svg>
+          </button>
+          <div class="user-menu-drop hidden" id="userMenuDrop" role="menu" aria-labelledby="userMenuBtn">
+            <div class="user-menu-head">
+              <b id="userMenuName">—</b>
+              <span id="userMenuRole">—</span>
+            </div>
+            <div class="user-menu-row" role="menuitem">
+              <span class="user-menu-lbl">Language / भाषा</span>
+              <button type="button" class="btn ghost sm" id="langBtn" onclick="toggleLang()" aria-label="Switch language">हिंदी</button>
+            </div>
+            <div class="user-menu-row" role="menuitem">
+              <span class="user-menu-lbl">Theme / थीम</span>
+              <button type="button" class="btn ghost sm" id="themeBtn" onclick="toggleTheme()" aria-label="Toggle dark mode">🌙</button>
+            </div>
+            <div class="user-menu-div" role="separator"></div>
+            <button type="button" class="user-menu-logout" role="menuitem" onclick="closeUserMenu();logout()">
+              <svg class="ai-ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+              <span data-i18n="logout">Logout</span>
+            </button>
+          </div>
         </div>
-        <button class="btn ghost sm" id="langBtn" onclick="toggleLang()" aria-label="Switch language">हिंदी</button>
-        <button class="btn ghost sm" id="themeBtn" onclick="toggleTheme()" aria-label="Toggle dark mode">🌙</button>
-        <button class="btn ghost sm" onclick="logout()" data-i18n="logout">Logout</button>
       </header>
       <main class="page" id="page"></main>
     </div>

@@ -46,14 +46,14 @@ function setupAiLoaded(app, tab) {
 }
 
 describe('v186 version markers', () => {
-  test('APP_VERSION, version.json and package.json are all 187', () => {
+  test('APP_VERSION, version.json and package.json are all 188', () => {
     const app = createAppContext();
-    assert.equal(app.get('APP_VERSION'), 187);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8')).version, 187);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version, '187.0.0');
+    assert.equal(app.get('APP_VERSION'), 188);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8')).version, 188);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version, '188.0.0');
     const SW_SRC = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-    assert.match(SW_SRC, /CACHE_NAME = 'school-saathi-v187'/);
-    assert.ok(SW_SRC.includes('app.js?v=187'), 'app.js?v=187 missing from sw.js precache');
+    assert.match(SW_SRC, /CACHE_NAME = 'school-saathi-v188'/);
+    assert.ok(SW_SRC.includes('app.js?v=188'), 'app.js?v=188 missing from sw.js precache');
   });
 });
 

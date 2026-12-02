@@ -35,7 +35,7 @@
 'use strict';
 
 /* ================= constants ================= */
-var APP_VERSION = 187;
+var APP_VERSION = 188;
 var DB_KEY = 'schoolSaathiDBv1';
 var SESSION_KEY = 'schoolSaathiSession';
 var SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // Phase 1 (CR-1/H-1): absolute max age of a local session — 30 days from the interactive login.
@@ -6391,11 +6391,37 @@ function toggleLang() {
 /* ================= auth & shell ================= */
 function showView(which) {
   hideTip();
+  if (typeof closeUserMenu === 'function') closeUserMenu();
   var splash = $('bootSplash');
   if (splash) splash.classList.add('hidden');
   ['login', 'app'].forEach(function (id) { $(id).classList.toggle('hidden', id !== which); });
   window.scrollTo(0, 0);
 }
+function toggleUserMenu(ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  var drop = $('userMenuDrop'), btn = $('userMenuBtn');
+  if (!drop) return false;
+  var willOpen = drop.classList.contains('hidden');
+  drop.classList.toggle('hidden', !willOpen);
+  if (btn && btn.setAttribute) btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+  return willOpen;
+}
+function closeUserMenu() {
+  var drop = $('userMenuDrop'), btn = $('userMenuBtn');
+  if (drop && drop.classList) drop.classList.add('hidden');
+  if (btn && btn.setAttribute) btn.setAttribute('aria-expanded', 'false');
+}
+try {
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('click', function (ev) {
+      var wrap = $('userMenuWrap');
+      if (wrap && ev && ev.target && wrap.contains && !wrap.contains(ev.target)) closeUserMenu();
+    });
+    document.addEventListener('keydown', function (ev) {
+      if (ev && ev.key === 'Escape') closeUserMenu();
+    });
+  }
+} catch (e) {}
 function showLogin() { showView('login'); try { $('sbStatus').textContent = sbStatusText(); } catch (e) {} if (typeof sbTurnstileMount === 'function') sbTurnstileMount('login', 'loginTurnstile', 'login'); $('loginId').focus(); }
 function persistSession() {
   // The session lives in localStorage so it survives closing and reopening
@@ -8290,6 +8316,8 @@ function renderApp() {
   else { wa.textContent = initialsOf(u.name); wa.classList.remove('has-photo'); wa.classList.remove('has-logo'); }
   $('whoName').textContent = u.name;
   $('whoRole').textContent = u.sub;
+  var umn = $('userMenuName'); if (umn) umn.textContent = u.name;
+  var umr = $('userMenuRole'); if (umr) umr.textContent = u.sub;
   var prof = db.profile;
   var bc = $('sideBrandCap');
   if (bc) bc.innerHTML = prof.logo ? '<img class="side-logo" src="' + esc(sbDisplayPhoto(prof.logo)) + '" alt="" onerror="this.outerHTML=\'🎓\'">' : '🎓'; // v139: signed-URL cache
