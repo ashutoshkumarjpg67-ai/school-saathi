@@ -335,7 +335,31 @@ function studentAttCounts(s) {
   });
   return { present: attended, total: total };
 }
-function studentAttPct(s) {
+function attCountsMap() {
+  // Perf (v196): single-pass attendance aggregation across all students — O(days + marks) instead of O(students * days).
+  var hol = {};
+  (db.holidays || []).forEach(function (h) { if (h && h.date && h.cls) hol[h.date + '|' + h.cls] = true; });
+  var map = {};
+  var att = db.attendance || {};
+  var keys = Object.keys(att);
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i];
+    if (hol[k]) continue;
+    var recs = att[k];
+    if (!recs) continue;
+    var sids = Object.keys(recs);
+    for (var j = 0; j < sids.length; j++) {
+      var sid = sids[j], m = recs[sid];
+      if (!m) continue;
+      var entry = map[sid];
+      if (!entry) entry = map[sid] = { present: 0, total: 0 };
+      entry.total++;
+      if (m === 'Present' || m === 'Late') entry.present++;
+    }
+  }
+  return map;
+}
+function studentAttPct(s, preMap) {
   // v24: a student's attendance % is computed LIVE from the actual marked
   // records in db.attendance — so the figure moves the moment attendance
   // is marked. Present and Late both count as attended (the student was
@@ -343,7 +367,7 @@ function studentAttPct(s) {
   // all do we fall back to the stored s.att (the seed / import / admission
   // value). Never write the computed value back into s.att — the stored
   // value stays the fallback.
-  var c = studentAttCounts(s);
+  var c = preMap ? (preMap[s.id] || { present: 0, total: 0 }) : studentAttCounts(s);
   return c.total ? Math.round(c.present / c.total * 100) : (s.att || 0);
 }
 /* v26: real relative time from an ISO timestamp. Returns '' when the

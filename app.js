@@ -35,7 +35,7 @@
 'use strict';
 
 /* ================= constants ================= */
-var APP_VERSION = 195;
+var APP_VERSION = 196;
 var DB_KEY = 'schoolSaathiDBv1';
 var SESSION_KEY = 'schoolSaathiSession';
 var SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // Phase 1 (CR-1/H-1): absolute max age of a local session — 30 days from the interactive login.
@@ -8485,8 +8485,9 @@ function renderApp() {
   var whoPhoto = me ? sbDisplayPhoto(me.photo) : null; // v139: sidebar avatar goes through the signed-URL cache like every other avatar
   var schoolLogo = (db.profile && db.profile.logo) || null;
   var wa = $('whoAvatar');
-  if (schoolLogo) { wa.innerHTML = '<img src="' + esc(sbDisplayPhoto(schoolLogo)) + '" alt="" onerror="this.remove()">'; wa.classList.add('has-logo'); wa.classList.remove('has-photo'); } // v139: logo through the signed-URL cache
-  else if (whoPhoto) { wa.innerHTML = '<img src="' + esc(whoPhoto) + '" alt="">'; wa.classList.add('has-photo'); wa.classList.remove('has-logo'); }
+  var waHtml196 = schoolLogo ? ('<img src="' + esc(sbDisplayPhoto(schoolLogo)) + '" alt="" onerror="this.remove()">') : (whoPhoto ? ('<img src="' + esc(whoPhoto) + '" alt="">') : '');
+  if (schoolLogo) { if (wa.innerHTML !== waHtml196) wa.innerHTML = waHtml196; wa.classList.add('has-logo'); wa.classList.remove('has-photo'); }
+  else if (whoPhoto) { if (wa.innerHTML !== waHtml196) wa.innerHTML = waHtml196; wa.classList.add('has-photo'); wa.classList.remove('has-logo'); }
   else { wa.textContent = initialsOf(u.name); wa.classList.remove('has-photo'); wa.classList.remove('has-logo'); }
   $('whoName').textContent = u.name;
   $('whoRole').textContent = u.sub;
@@ -9127,12 +9128,14 @@ function studentsPage() {
   var pages = stuPageCount(list);
   var rows = stuPageRows(list);
   var sortArrow = function (col) { return state.stuSort === col ? (state.stuSortDir === 1 ? ' ▲' : ' ▼') : ''; };
+  var fsmPage196 = isTeacher ? null : feeStatusMap();
+  var attPage196 = typeof attCountsMap === 'function' ? attCountsMap() : null;
   var trs = rows.map(function (s) {
-    var fs = studentFeeStatus(s.id);
+    var fs = isTeacher ? '—' : (fsmPage196[s.id] || '—');
     var stt = s.status || 'Active';
     var badgeCls = stt === 'Active' ? 'green' : stt === 'Inactive' ? 'grey' : stt === 'Draft' ? 'blue' : 'red';
     return '<tr>' + ((isTeacher || isPrincipal) ? '' : '<td class="sel-col" data-label="Select"><input type="checkbox" ' + ((state.stuSel || {})[s.id] ? 'checked' : '') + ' onchange="toggleStuSel(\'' + s.id + '\', this.checked)" aria-label="' + esc(s.name) + '"></td>') + '<td data-label="' + esc(t('thName')) + '">' + avatarHTML(s.photo, s.name, 'mini-avatar') + '<button class="linklike" onclick="openStudentProfile(\'' + s.id + '\')">' + esc(s.name) + '</button></td>' +
-      '<td data-label="' + esc(t('thAdmNo')) + '">' + esc(s.numPending ? t('sbNumAssigning') : (s.admissionNo || '—')) + '</td><td data-label="' + esc(t('thClass')) + '">' + esc(s.cls) + '</td><td data-label="' + esc(t('thRoll')) + '">' + s.roll + '</td><td data-label="' + esc(t('thFather')) + '">' + esc(s.fatherName || s.guardian || '—') + '</td><td data-label="' + esc(t('thPhone')) + '">' + esc(s.phone || '—') + '</td><td data-label="' + esc(t('thAtt')) + '">' + studentAttPct(s) + '%</td>' +
+      '<td data-label="' + esc(t('thAdmNo')) + '">' + esc(s.numPending ? t('sbNumAssigning') : (s.admissionNo || '—')) + '</td><td data-label="' + esc(t('thClass')) + '">' + esc(s.cls) + '</td><td data-label="' + esc(t('thRoll')) + '">' + s.roll + '</td><td data-label="' + esc(t('thFather')) + '">' + esc(s.fatherName || s.guardian || '—') + '</td><td data-label="' + esc(t('thPhone')) + '">' + esc(s.phone || '—') + '</td><td data-label="' + esc(t('thAtt')) + '">' + studentAttPct(s, attPage196) + '%</td>' +
       (isTeacher ? '' : '<td data-label="' + esc(t('thFee')) + '"><span class="badge ' + (fs === 'Paid' ? 'green' : fs === 'Pending' ? 'orange' : 'grey') + '">' + fs + '</span></td>') +
       '<td data-label="' + esc(t('thStatus')) + '"><span class="badge ' + badgeCls + '">' + stt + '</span></td>' +
       ((isTeacher || isPrincipal) ? '' : '<td data-label="' + esc(t('actionsW')) + '"><button class="btn ghost sm" onclick="stuActions(\'' + s.id + '\')">⋮ ' + t('actionsW') + '</button></td>') + '</tr>';

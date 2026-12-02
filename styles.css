@@ -969,6 +969,11 @@ html,body,.app,.main{overflow-x:hidden;max-width:100%}
   .ot-runner-bar{top:56px;padding:10px 12px}
 }
 
+/* v196: Zero-delay mobile taps + 60 FPS GPU-accelerated list/card rendering */
+button,a,select,input,.tab-btn,.action-card,.ot-opt-card{touch-action:manipulation}
+.page .card,.tbl-wrap tbody tr{content-visibility:auto;contain-intrinsic-size:auto 56px}
+
+
 
 
 

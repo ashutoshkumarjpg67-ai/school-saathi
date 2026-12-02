@@ -111,7 +111,21 @@ function feeTypeTotals() {
   });
   return m;
 }
-function enrOf(sid) { var s = db.students.find(function (x) { return x.id === sid; }); return s ? (s.enr || '') : ''; }
+var _enrCacheRef = null, _enrCacheLen = -1, _enrCacheMap = null;
+function enrOf(sid) {
+  // Perf (v196): O(1) enrollment lookup map, auto-rebuilt if db.students changes.
+  var stus = (db && db.students) || [];
+  if (_enrCacheRef !== stus || _enrCacheLen !== stus.length) {
+    _enrCacheMap = {};
+    for (var i = 0; i < stus.length; i++) {
+      var st = stus[i];
+      if (st && st.id) _enrCacheMap[st.id] = st.enr || '';
+    }
+    _enrCacheRef = stus;
+    _enrCacheLen = stus.length;
+  }
+  return _enrCacheMap[sid] || '';
+}
 function nextEnr() {
   var max = 0;
   db.students.forEach(function (s) {
@@ -313,13 +327,14 @@ function studentStats() {
   // no average to show: null renders as "—" (see studentsPage).
   var attPres = 0, attTot = 0;
   var fsmStats = feeStatusMap(); // Perf (v154): one pass over feeRecords, not one full scan per student
+  var attMap196 = typeof attCountsMap === 'function' ? attCountsMap() : null; // Perf (v196): one pass over attendance
   vis.forEach(function (s) {
     var st = s.status || 'Active';
     if (st === 'Active') active++; else if (st === 'Inactive') inactive++; else if (st === 'Draft') draft++; else if (st === 'Cancelled') cancelled++;
     if (s.gender === 'Boy') boys++; else if (s.gender === 'Girl') girls++; else unspec++;
     if ((fsmStats[s.id] || '—') === 'Pending') pend++;
     // live issue 17: pooled marked days only — see below.
-    var ac = studentAttCounts(s);
+    var ac = attMap196 ? (attMap196[s.id] || { present: 0, total: 0 }) : studentAttCounts(s);
     attPres += ac.present; attTot += ac.total;
     byClass[s.cls] = (byClass[s.cls] || 0) + 1;
     if (s.admissionDate && sessionOfDate(s.admissionDate) === curSess) newAdm++;
@@ -365,7 +380,8 @@ function stuSorted(list) {
   var attPct = null;
   if (col === 'att') {
     attPct = {};
-    arr.forEach(function (s) { attPct[s.id] = studentAttPct(s); });
+    var amSort = typeof attCountsMap === 'function' ? attCountsMap() : null;
+    arr.forEach(function (s) { attPct[s.id] = studentAttPct(s, amSort); });
   }
   arr.sort(function (a, b) {
     var r = 0;
@@ -390,12 +406,17 @@ function sortStu(col) {
   else { state.stuSort = col; state.stuSortDir = 1; }
   renderPage();
 }
+var _stuSearchTimer = null;
 function onStuSearch(el) {
   state.stuSearch = el.value;
   state.stuPage = 1;
-  renderPage();
-  var inp = $('stuSearchInput');
-  if (inp && inp.focus) { inp.focus(); if (inp.setSelectionRange) { try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {} } }
+  if (_stuSearchTimer) clearTimeout(_stuSearchTimer);
+  _stuSearchTimer = setTimeout(function () {
+    _stuSearchTimer = null;
+    renderPage();
+    var inp = $('stuSearchInput');
+    if (inp && inp.focus) { inp.focus(); if (inp.setSelectionRange) { try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {} } }
+  }, 120);
 }
 function feeSummaryFor(sid) {
   var s = db.students.find(function (x) { return x.id === sid; });
