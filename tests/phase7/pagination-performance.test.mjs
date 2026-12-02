@@ -229,7 +229,7 @@ describe('lightweight pages — weight budgets + CSP (v108)', () => {
 
   it('index.html loads no third-party script or stylesheet', () => {
     const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
-    const externals = [...html.matchAll(/<(?:script|link)[^>]+(?:src|href)="(https?:\/\/[^"]+)"/g)].map((m) => m[1]);
+    const externals = [...html.matchAll(/<(?:script|link)(?![^>]*rel="canonical")[^>]+(?:src|href)="(https?:\/\/[^"]+)"/g)].map((m) => m[1]);
     assert.deepEqual(externals, [], `third-party assets found: ${externals.join(', ')}`);
   });
 });
