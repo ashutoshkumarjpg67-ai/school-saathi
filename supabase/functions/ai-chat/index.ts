@@ -188,21 +188,23 @@ Deno.serve(async (req: Request) => {
   const freshnessRule = '\n\nFRESHNESS RULE: Always report the latest live values from VERIFIED SCHOOL CONTEXT and TOOL RESULTS for today. Never repeat stale dates or outdated counts from earlier messages in conversation history.';
   const systemInstruction = buildAgentSystemInstruction(resolved.agent, auth.schoolName, auth.role, lang, verifiedContext) + freshnessRule;
 
-  // CORE loop — tool round (native Gemini function calling). The model sees
-  // ONLY the tools this role may use (parent: read-only). Reads execute in
-  // parallel; writes stage an approval (Ask) — never execute in chat. If the
-  // model makes no tool call, the plain-text flow below runs unchanged.
+  // CORE loop — single-round fast path + native Gemini function calling.
+  // The model sees ONLY role-allowed tools. If it answers directly from
+  // VERIFIED SCHOOL CONTEXT without calling a tool, reuse that reply directly
+  // (1 Gemini call instead of 2 — cuts latency by ~50%+).
+  const maxTokens = agent === 'teacher' ? 4096 : 2048;
   const toolDecls = toolsToFunctionDeclarations(toolsForRole(auth.role));
   let toolResultsText = '';
   let toolCallsMade: Array<{ name: string; result: Record<string, unknown> }> = [];
   let toolStagedApproval: Record<string, unknown> | null = null;
   let toolTokensIn = 0, toolTokensOut = 0, toolLatencyMs = 0, toolModel = '';
+  let directToolReply: GeminiCallResult | null = null;
   if (toolDecls.length) {
     const toolRound = await callGeminiWithTools({
-      systemInstruction: systemInstruction + '\n\nTOOLS: You have function tools for school data. When the user asks for numbers, lists, or an action, call the right tool instead of guessing — report ONLY what the tools return. A write tool never writes directly: it stages an approval for a human. If the user asks you to remember something, emit a [REMEMBER]kind:key: value[/REMEMBER] block (kind = fact, preference, decision or note).',
+      systemInstruction: systemInstruction + '\n\nTOOLS: You have function tools for school data. If VERIFIED SCHOOL CONTEXT above already has the exact live numbers needed (enrolled students, today/total fees, today attendance, recent notices), answer directly without an extra tool call for fastest speed. Call a tool when you need specific details not in context (e.g. searching a student by name, class-wise dues, specific date attendance) or to stage a write action. Report ONLY verified values. If the user asks you to remember something, emit a [REMEMBER]kind:key: value[/REMEMBER] block (kind = fact, preference, decision or note).',
       messages: [...history, { role: 'user', text: red.redacted }],
       tools: toolDecls,
-      maxOutputTokens: 512,
+      maxOutputTokens: maxTokens,
     });
     if (toolRound.ok && toolRound.functionCalls.length > 0) {
       toolTokensIn = toolRound.tokensIn;
@@ -222,19 +224,13 @@ Deno.serve(async (req: Request) => {
       }
       toolResultsText = '\n\nTOOL RESULTS (verified from the school database — use ONLY these values; if a tool returned an error, say so plainly and do not invent a replacement):\n' +
         results.map((r) => `${r.name}: ${JSON.stringify(r.result)}`).join('\n');
+    } else if (toolRound.ok && toolRound.text.trim().length > 0) {
+      directToolReply = toolRound;
     }
   }
 
-  // v183 fail-closed: the model called tools but EVERY call failed. A
-  // free-form final answer here would let the model invent the numbers it
-  // could not fetch, so skip the second Gemini call entirely and return the
-  // fixed reply. The tool-round tokens/cost/latency still fold into the
-  // usage totals below, and the fixed reply flows through the normal
-  // persistence + usage + audit path unchanged.
+  // v183 fail-closed: the model called tools but EVERY call failed.
   const allToolsFailed = allToolCallsFailed(toolCallsMade);
-  // v182 Phase 0 defect #5: long outputs (lesson plans, 10-MCQ sets) were cut
-  // off mid-sentence at the old 1536-token cap. Teacher gets the biggest budget.
-  const maxTokens = agent === 'teacher' ? 4096 : 2048;
   const chatMessages: Array<{ role: 'user' | 'model'; text: string }> = [
     ...history,
     { role: 'user', text: red.redacted },
@@ -252,6 +248,8 @@ Deno.serve(async (req: Request) => {
       latencyMs: 0,
       finishReason: 'STOP',
     };
+  } else if (directToolReply) {
+    aiRes = directToolReply;
   } else {
     aiRes = await callGemini({
       systemInstruction,
@@ -382,9 +380,33 @@ Deno.serve(async (req: Request) => {
   // (same shape) — surface it so the client shows the approval card.
   if (!stagedApproval && toolStagedApproval) stagedApproval = toolStagedApproval;
 
-  // Persist user & assistant messages, update conversation timestamp, usage, and audit log
+  // Persist messages, conversation timestamp, usage, and audit log in ONE parallel round-trip
+  const persistOps: Promise<unknown>[] = [
+    admin.from('ss_ai_usage_logs').insert({
+      school_id: auth.schoolId,
+      actor_role: auth.role,
+      actor_id: auth.actorId,
+      agent_name: agent,
+      model: aiRes.model,
+      tokens_in: aiRes.tokensIn,
+      tokens_out: aiRes.tokensOut,
+      est_cost_usd: aiRes.estCostUsd,
+      latency_ms: aiRes.latencyMs,
+      status: aiRes.ok ? 'ok' : (aiRes.error || 'error'),
+    }),
+    admin.from('ss_ai_audit_logs').insert({
+      school_id: auth.schoolId,
+      actor_role: auth.role,
+      actor_id: auth.actorId,
+      agent_name: agent,
+      event_type: aiRes.ok ? 'ai_chat_ok' : 'ai_chat_error',
+      prompt_injection_flag: false,
+      redaction_applied: red.changed,
+      details_json: { conversationId, model: aiRes.model, error: aiRes.error || null },
+    }),
+  ];
   if (conversationId) {
-    await Promise.all([
+    persistOps.push(
       admin.from('ss_ai_conversations').update({ updated_at: new Date().toISOString(), active_agent: agent })
         .eq('id', conversationId).eq('school_id', auth.schoolId),
       admin.from('ss_ai_messages').insert([
@@ -411,33 +433,9 @@ Deno.serve(async (req: Request) => {
           latency_ms: aiRes.latencyMs,
         }] : []),
       ]),
-    ]);
+    );
   }
-
-  await Promise.all([
-    admin.from('ss_ai_usage_logs').insert({
-      school_id: auth.schoolId,
-      actor_role: auth.role,
-      actor_id: auth.actorId,
-      agent_name: agent,
-      model: aiRes.model,
-      tokens_in: aiRes.tokensIn,
-      tokens_out: aiRes.tokensOut,
-      est_cost_usd: aiRes.estCostUsd,
-      latency_ms: aiRes.latencyMs,
-      status: aiRes.ok ? 'ok' : (aiRes.error || 'error'),
-    }),
-    admin.from('ss_ai_audit_logs').insert({
-      school_id: auth.schoolId,
-      actor_role: auth.role,
-      actor_id: auth.actorId,
-      agent_name: agent,
-      event_type: aiRes.ok ? 'ai_chat_ok' : 'ai_chat_error',
-      prompt_injection_flag: false,
-      redaction_applied: red.changed,
-      details_json: { conversationId, model: aiRes.model, error: aiRes.error || null },
-    }),
-  ]);
+  await Promise.all(persistOps);
 
   if (!aiRes.ok) {
     const status = aiRes.error === 'gemini_api_key_not_configured' ? 503 : 502;
