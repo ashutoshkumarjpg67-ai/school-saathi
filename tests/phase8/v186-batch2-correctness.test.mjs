@@ -374,6 +374,20 @@ describe('v186 item 6 — hardcode sweep', () => {
     app.run(`setLang('hi');`);
     assert.equal(app.run(`t('aiNetworkError')`), 'नेटवर्क त्रुटि — कृपया कनेक्शन जाँचें और फिर कोशिश करें।');
   });
+
+  test('kill-switch pause/resume toast uses aiPaused/aiResumed keys (not hardcoded English)', () => {
+    assert.ok(AI_SRC.includes("t('aiPaused')"), 'aiSetKillSwitch must use aiPaused');
+    assert.ok(AI_SRC.includes("t('aiResumed')"), 'aiSetKillSwitch must use aiResumed');
+    assert.ok(!AI_SRC.includes("⏸ All automation paused'"), 'hardcoded pause toast must be gone');
+    assert.ok(!AI_SRC.includes("▶ Automation resumed'"), 'hardcoded resume toast must be gone');
+    const app = createAppContext();
+    app.run(`setLang('en');`);
+    assert.equal(app.run(`t('aiPaused')`), '⏸ All automation paused');
+    assert.equal(app.run(`t('aiResumed')`), '▶ Automation resumed');
+    app.run(`setLang('hi');`);
+    assert.equal(app.run(`t('aiPaused')`), '⏸ ऑटोमेशन रोका गया');
+    assert.equal(app.run(`t('aiResumed')`), '▶ ऑटोमेशन फिर से शुरू हुआ');
+  });
 });
 
 describe('v186 item 7 — ai-usage pending approvals', () => {

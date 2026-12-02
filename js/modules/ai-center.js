@@ -728,7 +728,7 @@ function aiSetKillSwitch(paused) {
   if (!baseUrl) return;
   aiFetchJsonWithRetry(baseUrl + '/functions/v1/ai-permissions', 'POST', { paused: paused }).then(function (r) {
     if (r.ok && r.data && r.data.ok) {
-      if (typeof toast === 'function') toast(paused ? '⏸ All automation paused' : '▶ Automation resumed');
+      if (typeof toast === 'function') toast(paused ? t('aiPaused') : t('aiResumed'));
     } else {
       aiState.permissions.paused = prev;
       aiRerenderCenter();
