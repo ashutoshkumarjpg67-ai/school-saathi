@@ -35,7 +35,7 @@
 'use strict';
 
 /* ================= constants ================= */
-var APP_VERSION = 192;
+var APP_VERSION = 193;
 var DB_KEY = 'schoolSaathiDBv1';
 var SESSION_KEY = 'schoolSaathiSession';
 var SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // Phase 1 (CR-1/H-1): absolute max age of a local session — 30 days from the interactive login.
@@ -1088,43 +1088,85 @@ function sbCheckSuperAdmin(token, email, uid) {
     return true;
   }).catch(function () { return false; });
 }
+var SUPER_CACHE_KEY = 'ss_super_cache_v1';
+function sbSaveSuperCache() {
+  try {
+    if (typeof sessionStorage !== 'undefined' && state.superSchools) {
+      sessionStorage.setItem(SUPER_CACHE_KEY, JSON.stringify({ schools: state.superSchools, stats: state.superStats, at: Date.now() }));
+    }
+  } catch (e) {}
+}
+function sbRestoreSuperCache() {
+  try {
+    if (typeof sessionStorage === 'undefined' || state.superSchools) return;
+    var raw = sessionStorage.getItem(SUPER_CACHE_KEY);
+    if (!raw) return;
+    var c = JSON.parse(raw);
+    if (c && Array.isArray(c.schools)) {
+      state.superSchools = c.schools;
+      if (Array.isArray(c.stats)) state.superStats = c.stats;
+    }
+  } catch (e) {}
+}
+function sbSuperToken(token) {
+  if (token) return Promise.resolve(token);
+  if (typeof sbValidToken === 'function') return sbValidToken().then(function (tk) { return tk || SB_ANON_KEY; }).catch(function () { return SB_ANON_KEY; });
+  var ss = typeof sbLoadSession === 'function' ? sbLoadSession() : null;
+  return Promise.resolve((ss && ss.access_token) || SB_ANON_KEY);
+}
 function sbLoadSuperSchools(token) {
   // v94: the super admin's schools list — every school on the server.
-  // v192: includes approved & approved_at, ordered with pending schools first.
-  var tk = token || (state.sb && state.sbToken) || SB_ANON_KEY;
-  return sbRest('GET', 'ss_schools?select=id,name,city,session,owner_id,created_at,is_demo,school_code,approved,approved_at&order=approved.asc,name.asc', tk).then(function (res) {
+  // v192/v193: includes approved & approved_at, auto-refreshes expired JWT on 401, caches for 0ms render.
+  var fetchWith = function (tk) {
+    return sbRest('GET', 'ss_schools?select=id,name,city,session,owner_id,created_at,is_demo,school_code,approved,approved_at&order=approved.asc,name.asc', tk);
+  };
+  return sbSuperToken(token).then(function (tk) {
+    return fetchWith(tk).then(function (res) {
+      if (res && res.status === 401 && typeof sbValidToken === 'function') {
+        return sbValidToken(true).then(function (fresh) { return fresh ? fetchWith(fresh) : res; });
+      }
+      return res;
+    });
+  }).then(function (res) {
     if (res && res.ok && Array.isArray(res.data)) {
       state.superSchools = res.data;
+      sbSaveSuperCache();
       if (state.role === 'superadmin' && (state.view === 'schools' || state.view === 'dashboard')) renderPage();
     }
     return res;
   }).catch(function () { return null; });
 }
 function sbLoadSuperStats(token) {
-  // Super Admin dashboard: per-school student / teacher / staff counts
-  // from one admin-only RPC (SQL 56, ss_super_admin_school_stats). The
-  // RPC itself raises for non-admins, so a failed call here never leaks
-  // anything — it only means the counts are unavailable (SQL 56 not
-  // applied yet, or offline). The schools list still works without it:
-  // state.superStats stays null and the counts render as '—'.
-  var tk = token || (state.sb && state.sbToken) || SB_ANON_KEY;
-  return sbRest('POST', 'rpc/ss_super_admin_school_stats', tk, {}).then(function (res) {
+  var fetchWith = function (tk) {
+    return sbRest('POST', 'rpc/ss_super_admin_school_stats', tk, {});
+  };
+  return sbSuperToken(token).then(function (tk) {
+    return fetchWith(tk).then(function (res) {
+      if (res && res.status === 401 && typeof sbValidToken === 'function') {
+        return sbValidToken(true).then(function (fresh) { return fresh ? fetchWith(fresh) : res; });
+      }
+      return res;
+    });
+  }).then(function (res) {
     if (res && res.ok && Array.isArray(res.data)) {
       state.superStats = res.data;
+      sbSaveSuperCache();
       if (state.role === 'superadmin' && (state.view === 'schools' || state.view === 'dashboard')) renderPage();
     }
     return res;
   }).catch(function () { return null; });
 }
 function sbLoadSuperData(token) {
-  // One guarded load of both super admin lists per session (login and
-  // session restore call this; a re-render never re-fires it). The two
-  // calls run in parallel — either may fail alone without blocking the
-  // other, and a failed stats call is retried on the next login.
+  sbRestoreSuperCache();
   if (state.superLoaded) return;
   state.superLoaded = true;
   sbLoadSuperSchools(token);
   sbLoadSuperStats(token);
+}
+function sbRefreshSuperData() {
+  state.superLoaded = false;
+  sbLoadSuperData(null);
+  toast('Refreshing schools…');
 }
 function mergeSuperSchoolStats(schools, stats) {
   // Pure merge: one row per school, counts joined by school id. A
@@ -1175,19 +1217,21 @@ function superAdminDashboard() {
 }
 function superApproveSchool(schoolId, approve) {
   if (state.role !== 'superadmin' || !schoolId) return;
-  var tok = (typeof sbGetToken === 'function' ? sbGetToken() : null) || (state.sb && state.sbToken) || '';
-  if (!tok) { toast('Please log in again.'); return; }
-  fetch(SB_URL + '/functions/v1/admin-approve-school', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok, 'apikey': SB_KEY },
-    body: JSON.stringify({ school_id: schoolId, approved: !!approve })
-  }).then(function (r) { return r.json(); }).then(function (res) {
-    if (!res || !res.ok) { toast('Failed: ' + ((res && res.error) || 'error')); return; }
-    (state.superSchools || []).forEach(function (s) {
-      if (s.id === schoolId) { s.approved = !!approve; s.approved_at = approve ? new Date().toISOString() : null; }
+  sbSuperToken(null).then(function (tok) {
+    if (!tok || tok === SB_ANON_KEY) { toast('Please log in again.'); return; }
+    return fetch(SB_URL + '/functions/v1/admin-approve-school', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok, 'apikey': SB_KEY },
+      body: JSON.stringify({ school_id: schoolId, approved: !!approve })
+    }).then(function (r) { return r.json(); }).then(function (res) {
+      if (!res || !res.ok) { toast('Failed: ' + ((res && res.error) || 'error')); return; }
+      (state.superSchools || []).forEach(function (s) {
+        if (s.id === schoolId) { s.approved = !!approve; s.approved_at = approve ? new Date().toISOString() : null; }
+      });
+      sbSaveSuperCache();
+      toast(approve ? '✓ School approved! They can now log in.' : 'School access paused.');
+      renderPage();
     });
-    toast(approve ? '✓ School approved! They can now log in.' : 'School access paused.');
-    renderPage();
   }).catch(function () { toast('Network error — please try again.'); });
 }
 function schoolsPage() {
@@ -1205,7 +1249,8 @@ function schoolsPage() {
     return '<tr><td><b>' + esc(s.name || '—') + '</b>' + codeSub + '</td><td>' + statusBadge + '</td><td>' + esc(s.city || '—') + '</td><td>' + esc(s.session || '—') + '</td><td>' + num(s.students) + '</td><td>' + num(s.teachers) + '</td><td>' + num(s.staff) + '</td><td>' + esc(s.owner_id || '—') + '</td><td>' + esc(s.created_at ? String(s.created_at).slice(0, 10) : '—') + '</td><td><div class="fee-act-btns">' + apprBtn + delBtn + '</div></td></tr>';
   }).join('');
   var statsNote = (state.superSchools && !state.superStats) ? '<p class="card-sub">' + t('saStatsPending') + '</p>' : '';
-  return '<div class="page-head"><div><h2>' + t('schools') + '</h2><p>' + t('schoolsSub') + '</p></div></div>' +
+  return '<div class="page-head"><div><h2>' + t('schools') + '</h2><p>' + t('schoolsSub') + '</p></div>' +
+    '<div class="toolbar"><button type="button" class="btn ghost sm" onclick="sbRefreshSuperData()">↻ Refresh</button></div></div>' +
     '<div class="card">' + statsNote + '<div class="tbl-wrap"><table><thead><tr><th>' + t('thSchool') + '</th><th>' + t('thStatus') + '</th><th>' + t('thCity') + '</th><th>' + t('thSession') + '</th><th>' + t('thStudents') + '</th><th>' + t('thTeachers') + '</th><th>' + t('thStaff') + '</th><th>' + t('thOwner') + '</th><th>' + t('thCreated') + '</th><th>' + t('thAction') + '</th></tr></thead><tbody>' +
     (body || '<tr><td colspan="10"><div class="empty">' + (state.superSchools ? t('tNoSchools') : t('loading')) + '</div></td></tr>') + '</tbody></table></div></div>';
 }
@@ -1246,6 +1291,19 @@ function sbFinishSupabaseLogin(data, email, pw) {
   var meta = (data.user && data.user.user_metadata) || {};
   var a = findAccount(email);
   if (a) {
+    // v193: returning Super Admin login — skip school approval/sync and load Super Admin data immediately!
+    if (a.role === 'superadmin') {
+      a.sbUid = uid;
+      var lsa = loadAccounts();
+      for (var j = 0; j < lsa.length; j++) if (lsa[j].email === email) lsa[j] = a;
+      saveAccounts(lsa);
+      state.sb = { uid: uid, email: email };
+      state.superLoaded = false;
+      $('loginErr').classList.add('hidden');
+      loginAs(a);
+      sbLoadSuperData(data.access_token);
+      return;
+    }
     var finishLocalSchool = function () {
       a.sbUid = uid;
       var list = loadAccounts();
@@ -6704,7 +6762,7 @@ function restoreSession() {
       // never did, so a page reload left the dashboard and schools list
       // empty until the next fresh login. The stored access token is
       // passed explicitly — the anon key cannot read ss_schools.
-      if (a.role === 'superadmin' && sbIsOnline() && ss && ss.access_token) sbLoadSuperData(ss.access_token);
+      if (a.role === 'superadmin' && sbIsOnline()) sbLoadSuperData(ss && ss.access_token);
       state.view = (NAV[a.role] || []).some(function (n) { return n[0] === sv.view; }) ? sv.view : 'dashboard';
       if (state.view !== 'dashboard') histReplaceTop({ view: state.view }); // drop the guard: the restored view sits on top
       renderApp();

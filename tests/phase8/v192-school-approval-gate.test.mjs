@@ -54,3 +54,20 @@ test('v192: SQL 73 and admin-approve-school Edge Function exist with Super Admin
   assert.match(fn, /ss_platform_admins/);
   assert.match(fn, /forbidden_not_superadmin/);
 });
+
+test('v193: Super Admin delete modal asks for login password (not school name) and schoolsPage has Refresh button', () => {
+  const ctx = createAppContext();
+  const out = JSON.parse(ctx.run(`(() => {
+    var modalHtml = '';
+    openModal = function (h) { modalHtml = h; };
+    state.role = 'superadmin';
+    state.user = { role: 'superadmin', name: 'Super Admin', email: 'admin@test.edu' };
+    state.superSchools = [{ id: 's1', name: 'Demo School', city: 'Patna', session: '2026–27', approved: true }];
+    superDeleteSchoolModal('s1', 'Demo School');
+    return JSON.stringify({ modalHtml: modalHtml, schoolsHtml: schoolsPage() });
+  })()`));
+  assert.match(out.modalHtml, /id="saDelPw"/);
+  assert.match(out.modalHtml, /type="password"/);
+  assert.doesNotMatch(out.modalHtml, /id="saDelName"/);
+  assert.match(out.schoolsHtml, /sbRefreshSuperData\(\)/);
+});

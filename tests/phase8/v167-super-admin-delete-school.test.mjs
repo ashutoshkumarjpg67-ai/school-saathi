@@ -7,20 +7,25 @@ import { createAppContext } from '../harness.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 
-test('v167: doSuperDeleteSchool enforces typed name match and calls admin-delete-school Edge Function', async () => {
+test('v167/v193: doSuperDeleteSchool verifies Super Admin login password and calls admin-delete-school Edge Function', async () => {
   const app = createAppContext();
   assert.equal(app.run('typeof superDeleteSchoolModal'), 'function');
   assert.equal(app.run('typeof doSuperDeleteSchool'), 'function');
 
   const res = await app.run(`(async function () {
     state.role = 'superadmin';
+    state.user = { role: 'superadmin', email: 'super@school.edu' };
     state.superSchools = [
       { id: 's-1', name: 'Dummy School', city: 'Patna', session: '2025-26' },
       { id: 's-2', name: 'Real School', city: 'Gaya', session: '2025-26' }
     ];
     state.superStats = [{ school_id: 's-1', students: 0 }, { school_id: 's-2', students: 50 }];
     var calls = [];
-    sbLoadSession = function () { return { access_token: 'sa-jwt' }; };
+    sbSignIn = function (email, pw) {
+      if (pw !== 'CorrectAdminPw!') return Promise.resolve({ ok: false, status: 400, data: {} });
+      return Promise.resolve({ ok: true, data: { access_token: 'fresh-sa-jwt', user: { id: 'sa-1', email: email } } });
+    };
+    sbStoreSession = function () {};
     sbFetch = function (url, opts) {
       calls.push({ url: url, opts: opts });
       return Promise.resolve({ ok: true, data: { deleted: true, school_id: 's-1' } });
@@ -28,12 +33,13 @@ test('v167: doSuperDeleteSchool enforces typed name match and calls admin-delete
     renderApp = function () {};
     closeModal = function () {};
     toast = function () {};
-    var nameEl = { value: 'Wrong Name' };
+    var pwEl = { value: 'WrongPassword' };
     var errEl = { textContent: '', classList: { add() {}, remove() {} } };
-    $ = function (id) { if (id === 'saDelName') return nameEl; if (id === 'saDelErr') return errEl; return null; };
+    $ = function (id) { if (id === 'saDelPw') return pwEl; if (id === 'saDelErr') return errEl; return null; };
     doSuperDeleteSchool(null, 's-1', 'Dummy School');
+    await new Promise(function (r) { setTimeout(r, 15); });
     var callsAfterMismatch = calls.length;
-    nameEl.value = 'Dummy School';
+    pwEl.value = 'CorrectAdminPw!';
     doSuperDeleteSchool(null, 's-1', 'Dummy School');
     await new Promise(function (r) { setTimeout(r, 15); });
     return { callsAfterMismatch: callsAfterMismatch, calls: calls, remaining: state.superSchools.map(function (x) { return x.id; }) };
