@@ -31,6 +31,11 @@ function renderAi(app, tab, opts = {}) {
     aiState.approvals = ${approvals};
     aiState.approvalsLoaded = ${!!opts.loaded};
     aiState.usage = ${usage};
+    // v186 Batch 2: the Usage grid renders figures only once
+    // usageLoaded is set — this helper always simulates a resolved
+    // ai-usage payload, so it arms the flag (Q-5's approvals flag above
+    // stays the one under test for the not-loaded state).
+    aiState.usageLoaded = true;
     return aiCenterPage();
   })()`);
 }
@@ -355,16 +360,16 @@ describe('v185 M-6 — CSS hygiene: no dead/duplicated rules, no visual change',
 });
 
 describe('v185 version markers', () => {
-  test('APP_VERSION, version.json and package.json are all 185', () => {
+  test('APP_VERSION, version.json and package.json are all 186', () => {
     const app = createAppContext();
-    assert.equal(app.get('APP_VERSION'), 185);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8')).version, 185);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version, '185.0.0');
+    assert.equal(app.get('APP_VERSION'), 186);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8')).version, 186);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version, '186.0.0');
   });
-  test('sw.js cache is school-saathi-v185 with ?v=185 assets', () => {
+  test('sw.js cache is school-saathi-v186 with ?v=185 assets', () => {
     const SW_SRC = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-    assert.match(SW_SRC, /CACHE_NAME = 'school-saathi-v185'/);
-    assert.ok(SW_SRC.includes('app.js?v=185'), 'app.js?v=185 missing from sw.js precache');
+    assert.match(SW_SRC, /CACHE_NAME = 'school-saathi-v186'/);
+    assert.ok(SW_SRC.includes('app.js?v=186'), 'app.js?v=186 missing from sw.js precache');
   });
 });
 

@@ -725,10 +725,14 @@ function deleteFeeStructureRow(i) {
   if (state.role !== 'school') { toast(t('tNotAllowed')); return; }
   if (!Array.isArray(db.feeStructure) || !db.feeStructure[i]) return;
   var row122 = db.feeStructure[i];
-  db.feeStructure.splice(i, 1);
-  logAudit('Fee structure row removed', row122.cls + ' • ' + feeTypeLabel(row122.type) + ' ₹' + row122.amount);
-  saveDB(db); renderPage();
-  toast(t('tStructRemoved'));
+  // v186 Batch 2: destructive — confirm first (same pattern as
+  // deleteFeeRecord), so a stray tap never drops a fee row.
+  confirmModal(t('delStructMsg') + ' — ' + row122.cls + ' • ' + feeTypeLabel(row122.type) + ' ₹' + row122.amount + '?', function () {
+    db.feeStructure.splice(i, 1);
+    logAudit('Fee structure row removed', row122.cls + ' • ' + feeTypeLabel(row122.type) + ' ₹' + row122.amount);
+    saveDB(db); renderPage();
+    toast(t('tStructRemoved'));
+  });
 }
 function deleteFeeRecord(rid) {
   if (state.role !== 'school') { toast(t('tNotAllowed')); return; }

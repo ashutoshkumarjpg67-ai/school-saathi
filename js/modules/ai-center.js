@@ -1,4 +1,4 @@
-/* School Saathi — Enterprise AI Command Center UI (v185)
+/* School Saathi — Enterprise AI Command Center UI (v186)
    Unified Voice + Text Command Hub, Navy-Blue (#2B2D7B) & Gold (#F59E0B), bilingual (EN/HI), zero-fake-stats.
    All AI responses are HTML-escaped via esc() before rendering (zero raw HTML injection). */
 
@@ -49,6 +49,7 @@ var aiState = {
   tasks: [],
   approvals: [],
   approvalsLoaded: false, // v185 Q-5: true once the first aiRefreshDashboard() resolves; until then the UI shows "—", never a false 0
+  usageLoaded: false, // v186 Batch 2: same rule for the Usage grid (monthCount / cost) — "—" until the first payload resolves
   docs: [],
   history: [],
   usage: { monthCount: 0, cap: 500, estCostUsd: 0, model: '', keyConfigured: false, lastLatencyMs: 0, avgLatencyMs: 0 },
@@ -226,7 +227,7 @@ function aiQuickPrompt(promptText, agentId) {
 function aiQuickPromptIdx(idx) {
   var q = AI_QUICK_PROMPTS[idx];
   if (!q) return;
-  var hi = typeof state !== 'undefined' && state.lang === 'hi';
+  var hi = langIsHi(); // v186 Batch 2: was state.lang (never assigned in production)
   aiQuickPrompt(hi ? q.hi : q.en, q.ag);
 }
 
@@ -256,8 +257,12 @@ function aiSubmitPrompt(promptText) {
 
 // ---- Web Speech API Voice Input (hi-IN / en-IN) & Read-Aloud TTS (100% Free, Zero API Cost) ----
 function aiGetVoiceLang() {
-  if (!aiState.voiceLangSet && typeof state !== 'undefined' && state && state.lang) {
-    aiState.voiceLang = state.lang === 'hi' ? 'hi-IN' : 'en-IN';
+  // v186 Batch 2: was state.lang (never assigned in production), so the
+  // voice always stayed hi-IN. setLang resets voiceLangSet, so a toggle
+  // re-derives the voice from the new language on the next call.
+  if (!aiState.voiceLangSet) {
+    aiState.voiceLang = langIsHi() ? 'hi-IN' : 'en-IN';
+    aiState.voiceLangSet = true;
   }
   return aiState.voiceLang || 'hi-IN';
 }
@@ -284,7 +289,7 @@ function aiStopVoice() {
 }
 
 function aiToggleVoice(targetInputId) {
-  var hi = typeof state !== 'undefined' && state.lang === 'hi';
+  var hi = langIsHi(); // v186 Batch 2: was state.lang (never assigned in production)
   // v182 Phase 4: debounce — a double-tap on the mic must not start/stop
   // two recognition sessions back to back.
   var _now = Date.now();
@@ -368,7 +373,7 @@ function aiStopSpeak() {
 }
 
 function aiSpeakMsg(idx) {
-  var hi = typeof state !== 'undefined' && state.lang === 'hi';
+  var hi = langIsHi(); // v186 Batch 2: was state.lang (never assigned in production)
   if (typeof window === 'undefined' || !window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') {
     if (typeof toast === 'function') toast(hi ? 'इस ब्राउज़र में स्पीकर (Read Aloud) उपलब्ध नहीं है।' : 'Read-aloud speech is not supported in this browser.');
     return;
@@ -398,7 +403,7 @@ function aiSpeakMsg(idx) {
 }
 
 function aiCopyMsg(idx) {
-  var hi = typeof state !== 'undefined' && state.lang === 'hi';
+  var hi = langIsHi(); // v186 Batch 2: was state.lang (never assigned in production)
   var ms = aiState.messages[idx];
   if (!ms || !ms.content) return;
   var txt = String(ms.content);
@@ -505,7 +510,7 @@ function aiFetchJsonWithRetry(url, method, bodyObj) {
 }
 
 function aiFriendlyError(errCode) {
-  var hi = typeof state !== 'undefined' && state.lang === 'hi';
+  var hi = langIsHi(); // v186 Batch 2: was state.lang (never assigned in production)
   if (errCode === 'session_expired_relogin' || errCode === 'unauthorized') {
     return hi
       ? 'आपका लॉगिन सेशन समाप्त हो गया है (या किसी दूसरे डिवाइस से लॉगआउट हुआ है)। कृपया एक बार फिर से लॉगिन करें।'
@@ -559,7 +564,7 @@ function aiSendChat(e) {
     message: msg,
     agent: aiState.agent,
     conversationId: aiState.conversationId || undefined,
-    lang: (typeof state !== 'undefined' && state.lang === 'hi') ? 'hi' : 'en',
+    lang: langIsHi() ? 'hi' : 'en',
     // v182 Phase 0 defects #2/#3/#11: send school context with every call.
     // Informational only — the server anchors on its own DB/clock and never
     // trusts these values for identity (see _shared/auth.ts).
@@ -600,7 +605,7 @@ function aiSendChat(e) {
     }
   }).catch(function () {
     aiState.sending = false;
-    var hi = typeof state !== 'undefined' && state.lang === 'hi';
+    var hi = langIsHi(); // v186 Batch 2: was state.lang (never assigned in production)
     aiState.messages.push({
       sender: 'assistant',
       agent: 'system',
@@ -631,14 +636,14 @@ function aiDecideApproval(approvalId, decision) {
         return m;
       });
       if (typeof sbSyncScheduleFlush === 'function') sbSyncScheduleFlush();
-      if (typeof toast === 'function') toast('✓ Action ' + newStatus);
+      if (typeof toast === 'function') toast('✓ ' + t('aiActionDone') + ' ' + newStatus);
     } else {
       var code = (r.data && r.data.error) || 'failed';
       if (typeof toast === 'function') toast(aiFriendlyError(code));
     }
     if (typeof renderPage === 'function') renderPage();
   }).catch(function () {
-    if (typeof toast === 'function') toast('Network error');
+    if (typeof toast === 'function') toast(t('aiNetworkError'));
   });
 }
 
@@ -653,6 +658,7 @@ function aiRefreshDashboard() {
       if (d.usage) aiState.usage = d.usage;
       if (Array.isArray(d.approvals)) aiState.approvals = d.approvals;
       aiState.approvalsLoaded = true; // v185 Q-5: the dashboard payload resolved — counts from here on are real, not the initial []
+      aiState.usageLoaded = true; // v186 Batch 2: the usage payload resolved too — monthCount / cost are real now
       if (Array.isArray(d.tasks)) aiState.tasks = d.tasks;
       if (Array.isArray(d.conversations)) aiState.history = d.conversations;
       if (Array.isArray(d.documents)) aiState.docs = d.documents;
@@ -701,7 +707,7 @@ function aiSetTaskPermission(taskKey, permission) {
   if (!baseUrl) return;
   aiFetchJsonWithRetry(baseUrl + '/functions/v1/ai-permissions', 'POST', { taskKey: taskKey, permission: permission }).then(function (r) {
     if (r.ok && r.data && r.data.ok) {
-      if (typeof toast === 'function') toast('✓ Permission saved');
+      if (typeof toast === 'function') toast('✓ ' + t('aiPermSaved'));
     } else {
       aiState.permissions.tasks = Object.assign({}, aiState.permissions.tasks, { [taskKey]: prev });
       aiRerenderCenter();
@@ -710,7 +716,7 @@ function aiSetTaskPermission(taskKey, permission) {
   }).catch(function () {
     aiState.permissions.tasks = Object.assign({}, aiState.permissions.tasks, { [taskKey]: prev });
     aiRerenderCenter();
-    if (typeof toast === 'function') toast('Network error');
+    if (typeof toast === 'function') toast(t('aiNetworkError'));
   });
 }
 
@@ -731,7 +737,7 @@ function aiSetKillSwitch(paused) {
   }).catch(function () {
     aiState.permissions.paused = prev;
     aiRerenderCenter();
-    if (typeof toast === 'function') toast('Network error');
+    if (typeof toast === 'function') toast(t('aiNetworkError'));
   });
 }
 
@@ -764,8 +770,8 @@ function aiUploadDoc(e) {
   var cat = ($('aiDocCat') && $('aiDocCat').value) || 'policy';
   var lvl = ($('aiDocLvl') && $('aiDocLvl').value) || 'staff';
   var txt = ($('aiDocText') && $('aiDocText').value || '').trim();
-  if (!title || txt.length < 20) { if (typeof toast === 'function') toast('Enter title and at least 20 characters'); return false; }
-  if (!baseUrl) { if (typeof toast === 'function') toast('Online Supabase required'); return false; }
+  if (!title || txt.length < 20) { if (typeof toast === 'function') toast(t('aiTitleChars')); return false; }
+  if (!baseUrl) { if (typeof toast === 'function') toast(t('aiOnlineRequired')); return false; }
   aiFetchJsonWithRetry(baseUrl + '/functions/v1/ai-knowledge-search', 'POST', {
     action: 'upload', title: title, category: cat, access_level: lvl, text: txt
   }).then(function (r) {
@@ -774,13 +780,13 @@ function aiUploadDoc(e) {
       aiState.docs.unshift(d.document);
       if ($('aiDocTitle')) $('aiDocTitle').value = '';
       if ($('aiDocText')) $('aiDocText').value = '';
-      if (typeof toast === 'function') toast('✓ Document indexed (' + (d.chunksCreated || 0) + ' chunks)');
+      if (typeof toast === 'function') toast('✓ ' + t('aiDocIndexed').replace('{n}', String(d.chunksCreated || 0)));
       if (typeof renderPage === 'function') renderPage();
     } else {
       var code = (d && d.error) || 'error';
-      if (typeof toast === 'function') toast('Upload failed: ' + aiFriendlyError(code));
+      if (typeof toast === 'function') toast(t('aiUploadFailed') + ': ' + aiFriendlyError(code));
     }
-  }).catch(function () { if (typeof toast === 'function') toast('Network error'); });
+  }).catch(function () { if (typeof toast === 'function') toast(t('aiNetworkError')); });
   return false;
 }
 
@@ -792,7 +798,7 @@ function aiDeleteDoc(docId) {
   }).then(function (r) {
     if (r.ok && r.data && r.data.ok) {
       aiState.docs = (aiState.docs || []).filter(function (d) { return d.id !== docId; });
-      if (typeof toast === 'function') toast('✓ Document deleted');
+      if (typeof toast === 'function') toast('✓ ' + t('aiDocDeleted'));
       if (typeof renderPage === 'function') renderPage();
     }
   }).catch(function () {});
@@ -866,7 +872,7 @@ function aiCenterPage() {
   // in tests and old callers keeps working.
   aiState.tab = AI_TAB_LEGACY[aiState.tab] || aiState.tab;
   aiEnsureLoaded();
-  var hi = typeof state !== 'undefined' && state.lang === 'hi';
+  var hi = langIsHi(); // v186 Batch 2: was state.lang (never assigned in production)
   var allowed = aiAllowedAgents();
   var m = aiRealSchoolMetrics();
   var pendApprCount = (aiState.approvals || []).filter(function (a) { return a.status === 'pending'; }).length;
@@ -921,10 +927,14 @@ function aiCenterPage() {
       ? '<div class="ai-cat-grid" onclick="aiQuickChipsClick(event)">' + catCardsHtml + '</div>'
       : '<div class="card"><button type="button" class="ai-prompt-chip" onclick="aiScrollChatBottom(true)">💬 ' + (hi ? 'अपने बच्चे की उपस्थिति, होमवर्क और फीस के बारे में पूछें' : 'Ask about your child\'s attendance, homework & fees') + '</button></div>';
 
+    // v186 Batch 2 (M-3): the local metrics come from the first sync — until
+    // it finishes, skeleton values, never a false 0 (same rule as the dashboard).
+    var dashLoading186 = (typeof sbFirstLoadPending !== 'undefined' && sbFirstLoadPending);
+    var skVal = '<span class="skeleton sk-line">&nbsp;</span>';
     var statsHtml = '<div class="stats">' +
-      '<div class="stat"><div class="ic blue">🎒</div><div><div class="lbl">' + (hi ? 'नामांकित छात्र' : 'Enrolled Students') + '</div><div class="val">' + m.students + '</div></div></div>' +
-      '<div class="stat"><div class="ic green">💰</div><div><div class="lbl">' + (hi ? 'कुल फीस वसूली' : 'Fees Collected') + '</div><div class="val">' + (typeof inr === 'function' ? inr(m.collected) : '₹' + m.collected) + '</div></div></div>' +
-      '<div class="stat"><div class="ic orange">⏳</div><div><div class="lbl">' + (hi ? 'बकाया फीस' : 'Pending Dues') + '</div><div class="val">' + (typeof inr === 'function' ? inr(m.pending) : '₹' + m.pending) + '</div></div></div>' +
+      '<div class="stat"><div class="ic blue">🎒</div><div><div class="lbl">' + (hi ? 'नामांकित छात्र' : 'Enrolled Students') + '</div><div class="val">' + (dashLoading186 ? skVal : m.students) + '</div></div></div>' +
+      '<div class="stat"><div class="ic green">💰</div><div><div class="lbl">' + (hi ? 'कुल फीस वसूली' : 'Fees Collected') + '</div><div class="val">' + (dashLoading186 ? skVal : (typeof inr === 'function' ? inr(m.collected) : '₹' + m.collected)) + '</div></div></div>' +
+      '<div class="stat"><div class="ic orange">⏳</div><div><div class="lbl">' + (hi ? 'बकाया फीस' : 'Pending Dues') + '</div><div class="val">' + (dashLoading186 ? skVal : (typeof inr === 'function' ? inr(m.pending) : '₹' + m.pending)) + '</div></div></div>' +
       '<div class="stat pointer" onclick="aiSetTab(\'approvals\')"><div class="ic blue">🛡️</div><div><div class="lbl">' + (hi ? 'पेंडिंग अप्रूवल' : 'Pending Approvals') + '</div><div class="val">' + (aiState.approvalsLoaded ? pendApprCount : '—') + '</div></div></div>' +
     '</div>';
 
@@ -933,10 +943,10 @@ function aiCenterPage() {
     var feePct = totalFees > 0 ? Math.round((m.collected / totalFees) * 100) : null;
     var insightsStrip = '<div class="ai-insights-head">📊 ' + (hi ? 'लाइव स्कूल इनसाइट्स (असली डेटा)' : 'Live School Insights (Real Data Only)') + '</div>' +
       '<div class="stats">' +
-      '<div class="stat"><div class="ic green">📈</div><div><div class="lbl">' + (hi ? 'फीस वसूली दर' : 'Fee Collection Rate') + '</div><div class="val">' + (feePct !== null ? feePct + '%' : '—') + '</div></div></div>' +
-      '<div class="stat"><div class="ic blue">🗓️</div><div><div class="lbl">' + (hi ? 'अटेंडेंस दर्ज दिन' : 'Attendance Days Recorded') + '</div><div class="val">' + m.attDays + '</div></div></div>' +
-      '<div class="stat"><div class="ic orange">⏳</div><div><div class="lbl">' + (hi ? 'पेंडिंग एडमिशन आवेदन' : 'Pending Admission Requests') + '</div><div class="val">' + m.pendAdm + '</div></div></div>' +
-      '<div class="stat"><div class="ic blue">📢</div><div><div class="lbl">' + (hi ? 'सक्रिय नोटिस' : 'Active Notices') + '</div><div class="val">' + m.notices + '</div></div></div>' +
+      '<div class="stat"><div class="ic green">📈</div><div><div class="lbl">' + (hi ? 'फीस वसूली दर' : 'Fee Collection Rate') + '</div><div class="val">' + (dashLoading186 ? skVal : (feePct !== null ? feePct + '%' : '—')) + '</div></div></div>' +
+      '<div class="stat"><div class="ic blue">🗓️</div><div><div class="lbl">' + (hi ? 'अटेंडेंस दर्ज दिन' : 'Attendance Days Recorded') + '</div><div class="val">' + (dashLoading186 ? skVal : m.attDays) + '</div></div></div>' +
+      '<div class="stat"><div class="ic orange">⏳</div><div><div class="lbl">' + (hi ? 'पेंडिंग एडमिशन आवेदन' : 'Pending Admission Requests') + '</div><div class="val">' + (dashLoading186 ? skVal : m.pendAdm) + '</div></div></div>' +
+      '<div class="stat"><div class="ic blue">📢</div><div><div class="lbl">' + (hi ? 'सक्रिय नोटिस' : 'Active Notices') + '</div><div class="val">' + (dashLoading186 ? skVal : m.notices) + '</div></div></div>' +
     '</div>';
 
     var agentOpts = '<option value="auto"' + (aiState.agent === 'auto' ? ' selected' : '') + '>' + (hi ? '✨ ऑटो-रूट' : '✨ Auto-Route') + '</option>' +
@@ -1029,8 +1039,8 @@ function aiCenterPage() {
     // 2–3 ragged lines. Labels shortened ("Cost (USD)", "Last reply").
     // Dark mode comes free with .stat. The remaining rows stay .kv.
     var usageGrid = '<div class="ai-usage-grid">' +
-      '<div class="stat ai-mini-stat"><div><div class="lbl">' + (hi ? 'मासिक उपयोग' : 'Monthly Requests') + '</div><div class="val">' + aiState.usage.monthCount + ' / ' + aiState.usage.cap + '</div></div></div>' +
-      '<div class="stat ai-mini-stat"><div><div class="lbl">' + (hi ? 'लागत (USD)' : 'Cost (USD)') + '</div><div class="val">$' + Number(aiState.usage.estCostUsd || 0).toFixed(4) + '</div></div></div>' +
+      '<div class="stat ai-mini-stat"><div><div class="lbl">' + (hi ? 'मासिक उपयोग' : 'Monthly Requests') + '</div><div class="val">' + (aiState.usageLoaded ? aiState.usage.monthCount + ' / ' + aiState.usage.cap : '—') + '</div></div></div>' +
+      '<div class="stat ai-mini-stat"><div><div class="lbl">' + (hi ? 'लागत (USD)' : 'Cost (USD)') + '</div><div class="val">' + (aiState.usageLoaded ? '$' + Number(aiState.usage.estCostUsd || 0).toFixed(4) : '—') + '</div></div></div>' +
       '<div class="stat ai-mini-stat"><div><div class="lbl">' + (hi ? 'AI मॉडल' : 'Model') + '</div><div class="val">' + esc(aiState.usage.model || '—') + '</div></div></div>' +
       '<div class="stat ai-mini-stat"><div><div class="lbl">' + (hi ? 'पिछला जवाब' : 'Last reply') + '</div><div class="val">' + (aiState.usage.lastLatencyMs ? Math.round(aiState.usage.lastLatencyMs) + ' ms' : '—') + '</div></div></div>' +
     '</div>';

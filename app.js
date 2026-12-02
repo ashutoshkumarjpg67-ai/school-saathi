@@ -35,7 +35,7 @@
 'use strict';
 
 /* ================= constants ================= */
-var APP_VERSION = 185;
+var APP_VERSION = 186;
 var DB_KEY = 'schoolSaathiDBv1';
 var SESSION_KEY = 'schoolSaathiSession';
 var SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // Phase 1 (CR-1/H-1): absolute max age of a local session — 30 days from the interactive login.
@@ -6060,7 +6060,7 @@ function sbStorageFreePhotos() {
 var db = loadDB();
 
 /* ================= state ================= */
-var state = { role: null, user: null, view: 'dashboard', admReqFilter: 'All', feeFilter: 'All', feeType: 'All', feeSearch: '', feeLimit: 120, feeStudent: null, feeGenMonth: collectMonthDefault(), feeFormOpen: false, feePreselect: null, feeEditId: null, stuSearch: '', stuClass: 'All', stuSection: 'All', stuSession: 'All', stuGender: 'All', stuFee: 'All', stuStatus: 'All', stuPage: 1, stuSort: 'name', stuSortDir: 1, profileStudent: null, profileTab: 'overview', attCls: '10th-A', attDate: '', ttCls: '', examId: 'ex1', stuSel: {}, collectStudent: null, collectRecordId: null, savedReceiptId: null, actSearch: '', actAction: 'All', actActor: 'All', actFrom: '', actTo: '', actLimit: 50, sb: null, rcCls: '', rcExam: '', rcStudent: '', superSchools: null, superStats: null, superLoaded: false };
+var state = { role: null, user: null, view: 'dashboard', lang: (typeof curLang !== 'undefined' ? curLang : 'en'), admReqFilter: 'All', feeFilter: 'All', feeType: 'All', feeSearch: '', feeLimit: 120, feeStudent: null, feeGenMonth: collectMonthDefault(), feeFormOpen: false, feePreselect: null, feeEditId: null, stuSearch: '', stuClass: 'All', stuSection: 'All', stuSession: 'All', stuGender: 'All', stuFee: 'All', stuStatus: 'All', stuPage: 1, stuSort: 'name', stuSortDir: 1, profileStudent: null, profileTab: 'overview', attCls: '10th-A', attDate: '', ttCls: '', examId: 'ex1', stuSel: {}, collectStudent: null, collectRecordId: null, savedReceiptId: null, actSearch: '', actAction: 'All', actActor: 'All', actFrom: '', actTo: '', actLimit: 50, sb: null, rcCls: '', rcExam: '', rcStudent: '', superSchools: null, superStats: null, superLoaded: false };
 // v148 (bug 1): a nav press queued on mousedown — see queueNav below.
 var pendingNav = null;
 // v148 (bug 8): has the admin picked an attendance class yet? The
@@ -6432,6 +6432,12 @@ function applyI18n() {
 function setLang(lang) {
   curLang = (lang === 'hi') ? 'hi' : 'en';
   try { localStorage.setItem(LANG_KEY, curLang); } catch (e) {}
+  // v186 Batch 2: state.lang is the value the AI Center, certificates
+  // and display prefs read — it was never assigned, so those screens
+  // always rendered English. Keep it in sync with the toggle; langIsHi()
+  // falls back to curLang when state.lang is absent (fresh boot).
+  try { if (typeof state !== 'undefined' && state) state.lang = curLang; } catch (eS) {}
+  try { if (typeof aiState !== 'undefined' && aiState) aiState.voiceLangSet = false; } catch (eV) {}
   try { applyI18n(); } catch (e2) {}
   try { if (typeof state !== 'undefined' && state && state.role) renderApp(); } catch (e3) {}
   return curLang;
@@ -7698,6 +7704,7 @@ function principalDashboard() {
   // read-only pages the principal may open.
   var u = state.user || {};
   var ft = feeTotals(), ta = todayAtt();
+  var loadingPr = sbFirstLoadPending; // v186 Batch 2 (M-3): no counts before the first sync — "—" until loaded
   var st = studentStats();
   var notices = (db.notices || []).slice(0, 2).map(function (n) {
     return '<div class="notice"><b>' + esc(n.title) + '</b><span>' + esc(n.date) + '</span><p>' + esc(n.body) + '</p></div>';
@@ -7705,12 +7712,12 @@ function principalDashboard() {
   return '<div class="card"><h3>' + esc(u.name || '') + '</h3><p>Principal • ' + esc(db.profile.name || '') + (db.profile.city ? ', ' + esc(db.profile.city) : '') + '</p>' + // v148 (bug 3): no city, no ", "
     '<p class="card-sub">Read-only overview — you can view the whole school, but nothing can be changed from this login.</p></div>' +
     '<div class="tile-grid">' +
-    '<div class="tile blue pointer" onclick="go(\'students\')"><div class="n">' + db.students.length + '</div><div class="l">' + t('totalStudents') + '</div></div>' +
-    '<div class="tile green pointer" onclick="go(\'teachers\')"><div class="n">' + db.teachers.filter(function (t) { return !t.deleted; }).length + '</div><div class="l">' + t('totalTeachers') + '</div></div>' +
-    '<div class="tile orange"><div class="n">₹' + ft.collected + '</div><div class="l">' + t('feeCollected') + '</div></div>' +
-    '<div class="tile red"><div class="n">₹' + ft.pending + '</div><div class="l">' + t('pendingFee') + '</div></div>' +
+    '<div class="tile blue pointer" onclick="go(\'students\')"><div class="n">' + (loadingPr ? '—' : db.students.length) + '</div><div class="l">' + t('totalStudents') + '</div></div>' +
+    '<div class="tile green pointer" onclick="go(\'teachers\')"><div class="n">' + (loadingPr ? '—' : db.teachers.filter(function (t) { return !t.deleted; }).length) + '</div><div class="l">' + t('totalTeachers') + '</div></div>' +
+    '<div class="tile orange"><div class="n">₹' + (loadingPr ? '—' : ft.collected) + '</div><div class="l">' + t('feeCollected') + '</div></div>' +
+    '<div class="tile red"><div class="n">₹' + (loadingPr ? '—' : ft.pending) + '</div><div class="l">' + t('pendingFee') + '</div></div>' +
     '</div>' +
-    '<div class="card mt-16"><h3>' + t('todayAtt') + '</h3><p class="card-sub">' + (ta.total ? donutPct(ta.present, ta.total) + '% ' + t('presBtn') : t('attNotMarked')) + ' • ' + db.students.length + ' ' + t('studentsW') + '</p>' + // v139: subtitle matches the donut (today), not the all-time average — the old avgAtt subtitle contradicted the donut centre whenever today differed from the average
+    '<div class="card mt-16"><h3>' + t('todayAtt') + '</h3><p class="card-sub">' + (ta.total ? donutPct(ta.present, ta.total) + '% ' + t('presBtn') : t('attNotMarked')) + ' • ' + (loadingPr ? '—' : db.students.length) + ' ' + t('studentsW') + '</p>' + // v139: subtitle matches the donut (today), not the all-time average — the old avgAtt subtitle contradicted the donut centre whenever today differed from the average
     donutSVG([{ value: ta.present, color: GREEN, label: t('presBtn'), pct: donutPct(ta.present, ta.total) }, { value: ta.absent, color: RED, label: t('absBtn'), pct: donutPct(ta.absent, ta.total) }, { value: ta.late, color: ORANGE, label: t('lateBtn'), pct: donutPct(ta.late, ta.total) }], 190, donutPct(ta.present, ta.total) + '%', t('todayAtt')) + '</div>' +
     '<div class="card mt-16"><h3>' + t('noticesH') + '</h3><p class="card-sub">' + t('latestNotices') + '</p>' + notices + '</div>';
 }
@@ -7735,7 +7742,8 @@ function roleDashboard() {
 }
 function teacherDashboard() {
   var te = teacherRecord();
-  if (!te) return '<div class="card"><div class="empty">' + t('tNoStudentData') + '</div></div>';
+  var loadingTe = sbFirstLoadPending; // v186 Batch 2 (M-3): no counts before the first sync — "—" until loaded
+  if (!te) return loadingTe ? '<div class="card"><div class="skeleton sk-block sk-h-120">&nbsp;</div></div>' : '<div class="card"><div class="empty">' + t('tNoStudentData') + '</div></div>';
   var myClasses = teacherClasses();
   var myStudents = db.students.filter(function (s) { return myClasses.indexOf(s.cls) !== -1 && isEnrolledStudent(s); });
   var today = todayIST();
@@ -7750,15 +7758,15 @@ function teacherDashboard() {
   }).join('');
   var classTiles = myClasses.map(function (c) {
     var n = myStudents.filter(function (s) { return s.cls === c; }).length;
-    return '<div class="tile blue pointer" onclick="openTeacherClass(' + jsAttr(c) + ')"><div class="n">' + n + '</div><div class="l">' + esc(c) + '</div></div>';
+    return '<div class="tile blue pointer" onclick="openTeacherClass(' + jsAttr(c) + ')"><div class="n">' + (loadingTe ? '—' : n) + '</div><div class="l">' + esc(c) + '</div></div>';
   }).join('');
   return '<div class="phone"><div class="card"><div class="stu-hero">' + avatarHTML(null, te.name, 'avatar') + '</div>' +
     '<h3>' + esc(te.name) + '</h3><p>' + esc(te.subject || '') + ' • ' + esc(db.profile.name) + (db.profile.city ? ', ' + esc(db.profile.city) : '') + '</p></div>' + // v148 (bug 3): no city, no ", "
     '<div class="tile-grid">' +
-    '<div class="tile green"><div class="n">' + myClasses.length + '</div><div class="l">' + t('tchrMyClasses') + '</div></div>' +
-    '<div class="tile yellow pointer" onclick="openTeacherClass(\'\')"><div class="n">' + myStudents.length + '</div><div class="l">' + t('tchrStudents') + '</div></div>' +
-    '<div class="tile purple"><div class="n">' + attToday + '</div><div class="l">' + t('presBtn') + ' ' + t('todayW') + '</div></div>' +
-    '<div class="tile blue"><div class="n">' + hwDue + '</div><div class="l">' + t('tileHw') + '</div></div>' +
+    '<div class="tile green"><div class="n">' + (loadingTe ? '—' : myClasses.length) + '</div><div class="l">' + t('tchrMyClasses') + '</div></div>' +
+    '<div class="tile yellow pointer" onclick="openTeacherClass(\'\')"><div class="n">' + (loadingTe ? '—' : myStudents.length) + '</div><div class="l">' + t('tchrStudents') + '</div></div>' +
+    '<div class="tile purple"><div class="n">' + (loadingTe ? '—' : attToday) + '</div><div class="l">' + t('presBtn') + ' ' + t('todayW') + '</div></div>' +
+    '<div class="tile blue"><div class="n">' + (loadingTe ? '—' : hwDue) + '</div><div class="l">' + t('tileHw') + '</div></div>' +
     '</div></div>' +
     '<div class="card mt-16"><h3>' + t('tchrMyClasses') + '</h3><p class="card-sub">' + (myClasses.length ? esc(myClasses.join(', ')) : t('tchrNoClassesYet')) + '</p>' + (classTiles || '') + '</div>' +
     '<div class="card mt-16"><h3>' + t('noticesH') + '</h3><p class="card-sub">' + t('latestNotices') + '</p>' + notices + '</div></div>';
@@ -8099,7 +8107,7 @@ var VIEW_TITLES = {
   activityLog: ['Activity Log', 'Full audit history'], teachers: ['Teachers', 'Teacher accounts & classes'],
   staff: ['Staff', 'Principal, Accountant & Staff accounts'], // v90 (Phase 4): the school admin creates staff logins here
   classes: ['Classes', 'Class sections & subjects'], // v119 (Phase 5, Module 5): the school admin manages the class list here
-  students: ['Student Management', 'St. Xavier School, Patna'], admissions: ['Admission Requests', 'New applications & approvals'], attendance: ['Attendance', 'Mark & view attendance'],
+  students: ['Student Management', 'Manage students & admissions'], admissions: ['Admission Requests', 'New applications & approvals'], attendance: ['Attendance', 'Mark & view attendance'],
   fees: ['Fees', 'Fee collection & pending dues'], exams: ['Examinations', 'Exams & marks entry'],
   homework: ['Homework', 'Assign & track homework'], timetable: ['Timetable', 'Weekly class timetable'], notices: ['Notices', 'Notice board']
 };
@@ -8820,7 +8828,13 @@ function schoolDashboard() {
     '<button class="action-card green" onmousedown="queueNav(\'exams\')" onclick="go(\'exams\')"><div class="ic">📝</div><b>' + t('qaEnterMarks') + '</b><span>' + t('qaEnterMarksD') + '</span></button>' +
   '</div>' +
   (loading148
-    ? '<div class="card"><div class="empty">' + t('loading') + '</div></div>'
+    ? '<div class="stats">' + // v186 Batch 2 (M-3): skeleton stat tiles while the first sync runs — never a false 0
+    statCard('🎒', 'blue', t('totalStudents'), '<span class="skeleton sk-line">&nbsp;</span>', '', 'up') +
+    statCard('👩‍🏫', 'green', t('totalTeachers'), '<span class="skeleton sk-line">&nbsp;</span>', '', 'up') +
+    statCard('💰', 'orange', t('feeCollected'), '<span class="skeleton sk-line">&nbsp;</span>', '', 'up', { prefix: '₹' }) +
+    statCard('⏰', 'red', t('pendingFee'), '<span class="skeleton sk-line">&nbsp;</span>', '', 'down', { prefix: '₹' }) +
+  '</div>' +
+  '<div class="card"><div class="skeleton sk-block sk-h-180">&nbsp;</div></div>'
     : '<div class="stats">' +
     statCard('🎒', 'blue', t('totalStudents'), db.students.length, '', 'up') +
     statCard('👩‍🏫', 'green', t('totalTeachers'), db.teachers.filter(function (t) { return !t.deleted; }).length, '', 'up') +
@@ -8943,6 +8957,8 @@ function studentsPage() {
   var isTeacher = state.role === 'teacher';
   var isPrincipal = state.role === 'principal';
   var st = studentStats();
+  var loadingStu = sbFirstLoadPending; // v186 Batch 2 (M-3): no counts before the first sync — skeleton values, "—" header
+  var skVal = '<span class="skeleton sk-line">&nbsp;</span>';
   var list = stuSorted(stuFiltered());
   var pages = stuPageCount(list);
   var rows = stuPageRows(list);
@@ -8966,7 +8982,7 @@ function studentsPage() {
   var selCount = stuSelCount();
   var allPageSel = rows.length > 0 && rows.every(function (s) { return !!(state.stuSel || {})[s.id]; });
   var to = Math.min(list.length, state.stuPage * STU_PAGE_SIZE);
-  return '<div class="page-head"><div><h2>' + t('students') + '</h2><p>' + list.length + ' ' + t('ofWord') + ' ' + visibleStudents().length + ' ' + t('studentsW') + '</p></div>' +
+  return '<div class="page-head"><div><h2>' + t('students') + '</h2><p>' + (loadingStu ? '— ' + t('studentsW') : list.length + ' ' + t('ofWord') + ' ' + visibleStudents().length + ' ' + t('studentsW')) + '</p></div>' +
     '<div class="toolbar"><input id="stuSearchInput" placeholder="' + t('stuSearchPh') + '" value="' + esc(state.stuSearch) + '" oninput="onStuSearch(this)" class="minw-200">' +
     '<select onchange="state.stuClass=this.value;state.stuPage=1;renderPage()">' + opt(isTeacher ? teacherClasses() : schoolClasses(), state.stuClass, t('allClasses')) + '</select>' +
     '<select onchange="state.stuSection=this.value;state.stuPage=1;renderPage()">' + opt(SECTIONS, state.stuSection, t('allSections')) + '</select>' +
@@ -8979,20 +8995,20 @@ function studentsPage() {
     '<button class="btn ghost" onclick="openPromotion()">⬆️ ' + t('promoBtn') + '</button>' +
     '<button class="btn" onclick="studentForm()">+ ' + t('addStudent') + '</button>') + '</div></div>' +
     '<div class="stats">' +
-    statCard('👥', 'blue', t('stTotal'), st.total, '', 'up') +
-    statCard('✅', 'green', t('stActive'), st.active, '', 'up') +
-    statCard('⏸️', 'blue', t('stInactive'), st.inactive, '', 'up') +
-    statCard('🆕', 'orange', t('stNewAdm'), st.newAdm, '', 'up') +
-    (isTeacher ? '' : statCard('⏰', 'red', t('stPendFee'), st.pendFee, '', 'down')) +
-    statCard('📊', 'blue', t('stAvgAtt'), st.avgAtt === null ? '—' : st.avgAtt, '', 'up', st.avgAtt === null ? {} : { suffix: '%' }) +
+    statCard('👥', 'blue', t('stTotal'), loadingStu ? skVal : st.total, '', 'up') +
+    statCard('✅', 'green', t('stActive'), loadingStu ? skVal : st.active, '', 'up') +
+    statCard('⏸️', 'blue', t('stInactive'), loadingStu ? skVal : st.inactive, '', 'up') +
+    statCard('🆕', 'orange', t('stNewAdm'), loadingStu ? skVal : st.newAdm, '', 'up') +
+    (isTeacher ? '' : statCard('⏰', 'red', t('stPendFee'), loadingStu ? skVal : st.pendFee, '', 'down')) +
+    statCard('📊', 'blue', t('stAvgAtt'), loadingStu ? skVal : (st.avgAtt === null ? '—' : st.avgAtt), '', 'up', loadingStu ? {} : (st.avgAtt === null ? {} : { suffix: '%' })) +
     '</div>' +
     '<p class="muted mt-8">' + t('stAvgAttSub') + '</p>' +
-    '<div class="grid2 mt-16"><div class="card"><h3>' + t('stByClass') + '</h3><p class="muted">' + t('stByClassSub') + '</p><div class="mt-10">' + classBarsHTML(st.byClass) + '</div></div>' +
+    (loadingStu ? '<div class="grid2 mt-16"><div class="card"><div class="skeleton sk-block sk-h-140">&nbsp;</div></div><div class="card"><div class="skeleton sk-block sk-h-140">&nbsp;</div></div></div>' : '<div class="grid2 mt-16"><div class="card"><h3>' + t('stByClass') + '</h3><p class="muted">' + t('stByClassSub') + '</p><div class="mt-10">' + classBarsHTML(st.byClass) + '</div></div>' +
     '<div class="card"><h3>' + t('stGenderDist') + '</h3><p class="muted">' + t('stGenderSub') + '</p><div style="display:flex;align-items:center;gap:16px;margin-top:10px">' +
     donutSVG([{ value: st.boys, color: BLUE, label: t('stBoys'), pct: donutPct(st.boys, st.total) }, { value: st.girls, color: '#EC4899', label: t('stGirls'), pct: donutPct(st.girls, st.total) }, { value: st.unspec, color: '#94A3B8', label: t('stNotSpec'), pct: donutPct(st.unspec, st.total) }], 150, String(st.total), t('studentsW')) +
     '<div><div class="type-row"><b>' + t('stBoys') + '</b><span>' + st.boys + '</span></div>' +
     '<div class="type-row"><b>' + t('stGirls') + '</b><span>' + st.girls + '</span></div>' +
-    '<div class="type-row"><b>' + t('stNotSpec') + '</b><span>' + st.unspec + '</span></div></div></div></div></div>' +
+    '<div class="type-row"><b>' + t('stNotSpec') + '</b><span>' + st.unspec + '</span></div></div></div></div></div>') +
     ((selCount && !isTeacher) ? '<div class="card id-bulk-bar"><span><b>' + selCount + '</b> ' + t('promoSelected') + '</span><span class="row-flex"><button class="btn" onclick="printIdCardsBulk()">🪪 ' + t('idcPrintCards') + ' (' + selCount + ')</button><button class="btn ghost sm" onclick="clearStuSel()">' + t('idcClearSel') + '</button></span></div>' : '') +
     '<div class="card mt-16"><div class="tbl-wrap"><table><thead><tr>' +
     (isTeacher || isPrincipal ? '' : '<th class="sel-col"><input type="checkbox" ' + (allPageSel ? 'checked' : '') + ' onchange="toggleStuSelAll(this.checked)" aria-label="' + t('idcSelectAll') + '"></th>') + // v88: the select-all checkbox hides for a principal too
@@ -9002,8 +9018,8 @@ function studentsPage() {
     '<th>' + t('thRoll') + '</th><th>' + t('thFather') + '</th><th>' + t('thPhone') + '</th>' +
     '<th onclick="sortStu(\'att\')" class="pointer">' + t('thAtt') + sortArrow('att') + '</th>' +
     (isTeacher ? '' : '<th>' + t('thFee') + '</th>') + '<th>' + t('thStatus') + '</th>' + ((isTeacher || isPrincipal) ? '' : '<th>' + t('actionsW') + '</th>') + '</tr></thead><tbody>' + // v88b: the ACTIONS header hides for a principal too (the cells were already empty)
-    (trs || '<tr><td colspan="' + (isTeacher ? 8 : isPrincipal ? 9 : 11) + '"><div class="empty">' + t('tNoMatch') + '</div></td></tr>') + '</tbody></table></div>' + // v88b: the principal has 9 columns (no select-all, no actions)
-    '<div class="toolbar" style="margin-top:12px;justify-content:space-between"><span class="muted">' + t('showingRec') + ' ' + from + '–' + to + ' ' + t('ofRec') + ' ' + list.length + ' ' + t('studentsW') + '</span>' +
+    (loadingStu ? '<tr><td colspan="' + (isTeacher ? 8 : isPrincipal ? 9 : 11) + '"><div class="skeleton sk-block sk-h-96">&nbsp;</div></td></tr>' : (trs || '<tr><td colspan="' + (isTeacher ? 8 : isPrincipal ? 9 : 11) + '"><div class="empty">' + t('tNoMatch') + '</div></td></tr>')) + '</tbody></table></div>' + // v88b: the principal has 9 columns (no select-all, no actions)
+    '<div class="toolbar" style="margin-top:12px;justify-content:space-between"><span class="muted">' + (loadingStu ? '— ' + t('studentsW') : t('showingRec') + ' ' + from + '–' + to + ' ' + t('ofRec') + ' ' + list.length + ' ' + t('studentsW')) + '</span>' +
     '<span><button class="btn ghost sm" ' + (state.stuPage <= 1 ? 'disabled' : '') + ' onclick="state.stuPage--;renderPage()">← ' + t('prevW') + '</button> ' +
     '<span class="muted">' + t('pgPage') + ' ' + state.stuPage + ' ' + t('pgOf') + ' ' + pages + '</span> ' +
     '<button class="btn ghost sm" ' + (state.stuPage >= pages ? 'disabled' : '') + ' onclick="state.stuPage++;renderPage()">' + t('nextW') + ' →</button></span></div></div>';
@@ -9434,7 +9450,7 @@ function settingsPage() {
     ? (pendingLogo ? '<img class="photo-prev" src="' + esc(pendingLogo) + '" alt="">' : '<span class="photo-prev">🎓</span>')
     : (p.logo ? '<img class="photo-prev" src="' + esc(p.logo) + '" alt="">' : '<span class="photo-prev">🎓</span>');
   var schoolCodeBox = p.schoolCode
-    ? '<div class="notice mb-12"><div class="head-row"><div><b>' + t('schoolCodeLbl') + ': <code style="font-size:16px;letter-spacing:1px">' + esc(p.schoolCode) + '</code></b><span>' + t('schoolCodeHint') + '</span></div><div class="toolbar"><button type="button" class="btn ghost sm" onclick="copySchoolCode()">' + t('copyCodeBtn') + '</button><button type="button" class="btn ghost sm" onclick="copySchoolLoginLink()">🔗 Link</button></div></div></div>'
+    ? '<div class="notice mb-12"><div class="head-row"><div><b>' + t('schoolCodeLbl') + ': <code style="font-size:16px;letter-spacing:1px">' + esc(p.schoolCode) + '</code></b><span>' + t('schoolCodeHint') + '</span></div><div class="toolbar"><button type="button" class="btn ghost sm" onclick="copySchoolCode()">' + t('copyCodeBtn') + '</button><button type="button" class="btn ghost sm" onclick="copySchoolLoginLink()">' + t('copyLinkBtn') + '</button></div></div></div>'
     : '';
   return '<div class="page-head"><div><h2>' + t('settings') + '</h2><p>' + t('subSettingsS') + '</p></div></div>' +
   '<div class="card maxw-680"><h3>' + esc(p.name) + '</h3><p class="card-sub">' + t('settingsSub') + '</p>' + schoolCodeBox +
@@ -9597,7 +9613,7 @@ function showFatalError(msg) {
       box = document.createElement('div');
       box.id = 'fatalError';
       box.style.cssText = 'position:fixed;inset:0;z-index:9999;background:#0A1E4B;color:#fff;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;';
-      box.innerHTML = '<div><h2 style="margin:0 0 8px">Something went wrong</h2><p style="opacity:.85;margin:0 0 16px">School Saathi hit an unexpected error. Your data is saved on this device — please reload to continue.</p><button style="background:#F5B731;color:#0A1E4B;border:0;border-radius:8px;padding:10px 18px;font-size:15px;cursor:pointer" onclick="location.reload()">Reload</button></div>';
+      box.innerHTML = '<div><h2 style="margin:0 0 8px">' + esc(typeof t === 'function' ? t('fatalTitle') : 'Something went wrong') + '</h2><p style="opacity:.85;margin:0 0 16px">' + esc(typeof t === 'function' ? t('fatalMsg') : 'School Saathi hit an unexpected error. Your data is saved on this device — please reload to continue.') + '</p><button style="background:#F5B731;color:#0A1E4B;border:0;border-radius:8px;padding:10px 18px;font-size:15px;cursor:pointer" onclick="location.reload()">' + esc(typeof t === 'function' ? t('fatalReload') : 'Reload') + '</button></div>';
       document.body.appendChild(box);
     }
     if (msg) { try { console.error('[School Saathi] ' + msg); } catch (e2) {} }
