@@ -35,7 +35,7 @@
 'use strict';
 
 /* ================= constants ================= */
-var APP_VERSION = 191;
+var APP_VERSION = 192;
 var DB_KEY = 'schoolSaathiDBv1';
 var SESSION_KEY = 'schoolSaathiSession';
 var SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // Phase 1 (CR-1/H-1): absolute max age of a local session — 30 days from the interactive login.
@@ -1031,7 +1031,8 @@ function sbGetServerSchoolId(sbUid, token) {
   // GET-only: the server school row owned by this Supabase user, or null.
   // Used to tell a school signing in on a second device apart from an
   // account that has no school at all (e.g. the platform owner).
-  return sbRest('GET', 'ss_schools?select=id,name,principal&owner_id=eq.' + encodeURIComponent(sbUid), token).then(function (r) {
+  // v192: also selects `approved` for the one-time Super Admin approval gate.
+  return sbRest('GET', 'ss_schools?select=id,name,principal,approved&owner_id=eq.' + encodeURIComponent(sbUid), token).then(function (r) {
     if (r.ok && Array.isArray(r.data) && r.data.length) return r.data[0];
     return null;
   });
@@ -1089,11 +1090,9 @@ function sbCheckSuperAdmin(token, email, uid) {
 }
 function sbLoadSuperSchools(token) {
   // v94: the super admin's schools list — every school on the server.
-  // The ss_schools read policy already lets a super admin read all rows
-  // (is_ss_admin), so this is one plain PostgREST select. The result is
-  // cached on state; the page re-renders when it lands.
+  // v192: includes approved & approved_at, ordered with pending schools first.
   var tk = token || (state.sb && state.sbToken) || SB_ANON_KEY;
-  return sbRest('GET', 'ss_schools?select=id,name,city,session,owner_id,created_at,is_demo,school_code&order=name.asc', tk).then(function (res) {
+  return sbRest('GET', 'ss_schools?select=id,name,city,session,owner_id,created_at,is_demo,school_code,approved,approved_at&order=approved.asc,name.asc', tk).then(function (res) {
     if (res && res.ok && Array.isArray(res.data)) {
       state.superSchools = res.data;
       if (state.role === 'superadmin' && (state.view === 'schools' || state.view === 'dashboard')) renderPage();
@@ -1136,7 +1135,7 @@ function mergeSuperSchoolStats(schools, stats) {
   (stats || []).forEach(function (r) { if (r && r.school_id) byId[r.school_id] = r; });
   return (schools || []).map(function (s) {
     var st = byId[s.id] || null;
-    return { id: s.id, name: s.name, city: s.city, session: s.session, owner_id: s.owner_id, created_at: s.created_at, is_demo: !!s.is_demo, students: st ? st.student_count : null, teachers: st ? st.teacher_count : null, staff: st ? st.staff_count : null };
+    return { id: s.id, name: s.name, city: s.city, session: s.session, owner_id: s.owner_id, created_at: s.created_at, is_demo: !!s.is_demo, school_code: s.school_code || '', approved: s.approved !== false, approved_at: s.approved_at || null, students: st ? st.student_count : null, teachers: st ? st.teacher_count : null, staff: st ? st.staff_count : null };
   });
 }
 function superAdminTotals(rows) {
@@ -1159,6 +1158,10 @@ function superAdminDashboard() {
   if (!state.superSchools) return '<div class="card"><div class="empty">' + t('loading') + '</div></div>';
   var rows = mergeSuperSchoolStats(state.superSchools, state.superStats);
   var tot = superAdminTotals(rows);
+  var pendCount = rows.filter(function (r) { return r.approved === false; }).length;
+  var pendBanner = pendCount
+    ? '<div class="notice mt-16"><div class="head-row"><span>⏳ <b>' + pendCount + '</b> new school' + (pendCount > 1 ? 's' : '') + ' waiting for one-time Super Admin approval.</span><button type="button" class="btn green sm" onclick="go(\'schools\')">Review &amp; Approve →</button></div></div>'
+    : '';
   return '<div class="page-head"><div><h2>' + t('superAdminDash') + '</h2><p>' + t('saPlatformSub') + '</p></div></div>' +
     '<div class="tile-grid">' +
     '<div class="tile blue"><div class="n">' + tot.schools + '</div><div class="l">' + t('saTotalSchools') + '</div></div>' +
@@ -1166,22 +1169,56 @@ function superAdminDashboard() {
     '<div class="tile yellow"><div class="n">' + (tot.statsReady ? tot.teachers : '—') + '</div><div class="l">' + t('saTotalTeachers') + '</div></div>' +
     '<div class="tile purple"><div class="n">' + (tot.statsReady ? tot.staff : '—') + '</div><div class="l">' + t('saTotalStaff') + '</div></div>' +
     '</div>' +
+    pendBanner +
     '<div class="card mt-16"><p class="card-sub">' + t('saReadOnly') + (tot.statsReady ? '' : ' ' + t('saStatsPending')) + '</p>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" onclick="go(\'schools\')">' + esc(t('schools')) + '</button></div></div>';
+}
+function superApproveSchool(schoolId, approve) {
+  if (state.role !== 'superadmin' || !schoolId) return;
+  var tok = (typeof sbGetToken === 'function' ? sbGetToken() : null) || (state.sb && state.sbToken) || '';
+  if (!tok) { toast('Please log in again.'); return; }
+  fetch(SB_URL + '/functions/v1/admin-approve-school', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok, 'apikey': SB_KEY },
+    body: JSON.stringify({ school_id: schoolId, approved: !!approve })
+  }).then(function (r) { return r.json(); }).then(function (res) {
+    if (!res || !res.ok) { toast('Failed: ' + ((res && res.error) || 'error')); return; }
+    (state.superSchools || []).forEach(function (s) {
+      if (s.id === schoolId) { s.approved = !!approve; s.approved_at = approve ? new Date().toISOString() : null; }
+    });
+    toast(approve ? '✓ School approved! They can now log in.' : 'School access paused.');
+    renderPage();
+  }).catch(function () { toast('Network error — please try again.'); });
 }
 function schoolsPage() {
   if (state.role !== 'superadmin') return '<div class="card"><div class="empty">' + t('tNotAllowed') + '</div></div>';
   var rows = mergeSuperSchoolStats(state.superSchools, state.superStats);
   var num = function (v) { return v == null ? '—' : String(v); };
   var body = rows.map(function (s) {
+    var isAppr = s.approved !== false;
+    var statusBadge = isAppr ? '<span class="badge green">✓ Approved</span>' : '<span class="badge orange">⏳ Pending</span>';
+    var apprBtn = isAppr
+      ? '<button type="button" class="btn ghost sm" onclick="superApproveSchool(' + jsAttr(s.id || '') + ',false)">Revoke</button>'
+      : '<button type="button" class="btn green sm" onclick="superApproveSchool(' + jsAttr(s.id || '') + ',true)">✓ Approve</button>';
     var delBtn = '<button type="button" class="btn ghost sm danger" onclick="superDeleteSchoolModal(' + jsAttr(s.id || '') + ',' + jsAttr(s.name || '') + ')">' + esc(t('deleteBtn')) + '</button>';
     var codeSub = s.school_code ? '<br><span class="muted" style="font-size:12px">' + esc(s.school_code) + '</span>' : '';
-    return '<tr><td><b>' + esc(s.name || '—') + '</b>' + codeSub + '</td><td>' + esc(s.city || '—') + '</td><td>' + esc(s.session || '—') + '</td><td>' + num(s.students) + '</td><td>' + num(s.teachers) + '</td><td>' + num(s.staff) + '</td><td>' + esc(s.owner_id || '—') + '</td><td>' + esc(s.created_at ? String(s.created_at).slice(0, 10) : '—') + '</td><td>' + delBtn + '</td></tr>';
+    return '<tr><td><b>' + esc(s.name || '—') + '</b>' + codeSub + '</td><td>' + statusBadge + '</td><td>' + esc(s.city || '—') + '</td><td>' + esc(s.session || '—') + '</td><td>' + num(s.students) + '</td><td>' + num(s.teachers) + '</td><td>' + num(s.staff) + '</td><td>' + esc(s.owner_id || '—') + '</td><td>' + esc(s.created_at ? String(s.created_at).slice(0, 10) : '—') + '</td><td><div class="fee-act-btns">' + apprBtn + delBtn + '</div></td></tr>';
   }).join('');
   var statsNote = (state.superSchools && !state.superStats) ? '<p class="card-sub">' + t('saStatsPending') + '</p>' : '';
   return '<div class="page-head"><div><h2>' + t('schools') + '</h2><p>' + t('schoolsSub') + '</p></div></div>' +
-    '<div class="card">' + statsNote + '<div class="tbl-wrap"><table><thead><tr><th>' + t('thSchool') + '</th><th>' + t('thCity') + '</th><th>' + t('thSession') + '</th><th>' + t('thStudents') + '</th><th>' + t('thTeachers') + '</th><th>' + t('thStaff') + '</th><th>' + t('thOwner') + '</th><th>' + t('thCreated') + '</th><th>' + t('thAction') + '</th></tr></thead><tbody>' +
-    (body || '<tr><td colspan="9"><div class="empty">' + (state.superSchools ? t('tNoSchools') : t('loading')) + '</div></td></tr>') + '</tbody></table></div></div>';
+    '<div class="card">' + statsNote + '<div class="tbl-wrap"><table><thead><tr><th>' + t('thSchool') + '</th><th>' + t('thStatus') + '</th><th>' + t('thCity') + '</th><th>' + t('thSession') + '</th><th>' + t('thStudents') + '</th><th>' + t('thTeachers') + '</th><th>' + t('thStaff') + '</th><th>' + t('thOwner') + '</th><th>' + t('thCreated') + '</th><th>' + t('thAction') + '</th></tr></thead><tbody>' +
+    (body || '<tr><td colspan="10"><div class="empty">' + (state.superSchools ? t('tNoSchools') : t('loading')) + '</div></td></tr>') + '</tbody></table></div></div>';
+}
+function sbShowPendingApproval() {
+  sbClearSession();
+  state.sb = null;
+  var err = $('loginErr');
+  if (err) {
+    err.textContent = (typeof langIsHi === 'function' && langIsHi())
+      ? 'आपका स्कूल रजिस्ट्रेशन सुपर एडमिन की एक बार की मंजूरी (Approval) के लिए पेंडिंग है। अप्रूवल मिलते ही आप लॉगिन कर सकेंगे।'
+      : 'Your school registration is pending one-time Super Admin approval. Once approved, you can log in normally.';
+    err.classList.remove('hidden');
+  }
 }
 function sbShowNoSchool() {
   // v28: a Supabase account with no school tied to it (no local school
@@ -1209,19 +1246,27 @@ function sbFinishSupabaseLogin(data, email, pw) {
   var meta = (data.user && data.user.user_metadata) || {};
   var a = findAccount(email);
   if (a) {
-    // Local school account exists: the normal school login. The server
-    // user id is recorded and the one-time migration runs if pending.
-    a.sbUid = uid;
-    var list = loadAccounts();
-    for (var i = 0; i < list.length; i++) if (list[i].email === email) list[i] = a;
-    saveAccounts(list);
-    state.sb = { uid: uid, email: email };
-    $('loginErr').classList.add('hidden');
-    loginAs(a);
-    // v32: one serialized cycle (upload-missing -> pull -> flush).
-    // Never fire the migration and the pull in parallel again.
-    sbSyncCycle(a, uid, data.access_token).catch(function () {});
-    sbSyncAutoStart();
+    var finishLocalSchool = function () {
+      a.sbUid = uid;
+      var list = loadAccounts();
+      for (var i = 0; i < list.length; i++) if (list[i].email === email) list[i] = a;
+      saveAccounts(list);
+      state.sb = { uid: uid, email: email };
+      $('loginErr').classList.add('hidden');
+      loginAs(a);
+      sbSyncCycle(a, uid, data.access_token).catch(function () {});
+      sbSyncAutoStart();
+    };
+    // v192: One-time Super Admin approval gate — once approved once (a.approved === true), never blocks again.
+    if (a.approved === true) { finishLocalSchool(); return; }
+    sbGetServerSchoolId(uid, data.access_token).then(function (row) {
+      if (row && row.approved === false) { sbShowPendingApproval(); return; }
+      if (row && row.approved === true) a.approved = true;
+      finishLocalSchool();
+    }).catch(function () {
+      if (a.approved === false) { sbShowPendingApproval(); return; }
+      finishLocalSchool();
+    });
     return;
   }
   // No local account for this Supabase user. A school is recognised in
@@ -1240,6 +1285,8 @@ function sbFinishSupabaseLogin(data, email, pw) {
       });
       return;
     }
+    // v192: One-time Super Admin approval check before first login
+    if (row && row.approved === false) { sbShowPendingApproval(); return; }
     sbLoginNewSchool(meta, email, pw, uid, data.access_token, row);
   }).catch(function () {
     // Server check failed mid-flight (network dropped): fall back to the
@@ -1255,6 +1302,10 @@ function sbLocalLogin(id, pw, err, offline) {
   // login on this device for 15 minutes (same pattern as the student PIN
   // lockout). Only a real account counts; an unknown email never locks
   // anything. The lock never blocks a server login, only this local check.
+  if (a && a.approved === false) {
+    sbShowPendingApproval();
+    return false;
+  }
   if (a && loginLockUntil(id)) {
     err.textContent = t('tPinLocked'); // text is generic ("too many wrong attempts"), not PIN-specific
     err.classList.remove('hidden');
@@ -7428,6 +7479,10 @@ function doTeacherLogin(e) {
   // v59 (H-4): same device-local rate limit as the school login — 5 wrong
   // guesses lock this email's local login on this device for 15 minutes.
   // Only a real account counts; an unknown email never locks anything.
+  if (a && a.approved === false) {
+    sbShowPendingApproval();
+    return false;
+  }
   if (a && loginLockUntil(id)) {
     err.textContent = t('tPinLocked'); // text is generic ("too many wrong attempts"), not PIN-specific
     err.classList.remove('hidden');
@@ -7584,6 +7639,10 @@ function doStaffLogin(e) {
     var srvId = null;
     try { srvId = sbServerSchoolMap()[schoolSel] || null; } catch (e2) { srvId = null; }
     if (srvId) { doStaffCloudLogin(srvId, id, pw, err); return false; }
+  }
+  if (a && a.approved === false) {
+    sbShowPendingApproval();
+    return false;
   }
   if (a && loginLockUntil(id)) {
     err.textContent = t('tPinLocked');
@@ -7908,6 +7967,10 @@ function doSignup(e) {
   // The local account above already works offline, so a server failure
   // (offline, rate-limited) never blocks signup.
   if (sbIsOnline()) {
+    a.approved = false; // v192: awaits one-time Super Admin approval
+    var lInit = loadAccounts();
+    for (var k0 = 0; k0 < lInit.length; k0++) if (lInit[k0].email === email) lInit[k0] = a;
+    saveAccounts(lInit);
     var tsTok = (typeof sbTurnstileToken === 'function') ? sbTurnstileToken('signup') : '';
     sbSignUp(email, pw, school, name, tsTok).then(function (res) {
       if (typeof sbTurnstileReset === 'function') sbTurnstileReset('signup');
@@ -7917,9 +7980,23 @@ function doSignup(e) {
       var l2 = loadAccounts();
       for (var i = 0; i < l2.length; i++) if (l2[i].email === email) l2[i] = a;
       saveAccounts(l2);
-      if (res.data.access_token) { sbStoreSession(res.data); state.sb = { uid: res.data.user.id, email: email }; }
-      else toast(t('sbEmailConfirm'));
-    }).catch(function () { if (typeof sbTurnstileReset === 'function') sbTurnstileReset('signup'); sbSetStatus('not-linked', 'offline'); /* offline mid-flight — local account stands */ });
+      if (res.data.access_token) {
+        // Create pending school row (approved: false) so Super Admin sees it immediately
+        sbRest('POST', 'ss_schools', res.data.access_token, {
+          owner_id: res.data.user.id, name: school, principal: name, email: email, session: '2026–27', approved: false
+        }, 'return=minimal').catch(function () {}).then(function () {
+          sbClearSession();
+          state.sb = null;
+          if (typeof switchAuth === 'function') switchAuth('login');
+          sbShowPendingApproval();
+        });
+      } else {
+        toast(t('sbEmailConfirm'));
+        if (typeof switchAuth === 'function') switchAuth('login');
+        sbShowPendingApproval();
+      }
+    }).catch(function () { if (typeof sbTurnstileReset === 'function') sbTurnstileReset('signup'); sbSetStatus('not-linked', 'offline'); });
+    return false;
   }
   loginAs(a, { silent: true });
   return false;

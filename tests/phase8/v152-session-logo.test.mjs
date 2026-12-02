@@ -205,15 +205,15 @@ describe('v152 Bug B guard — re-mint never rebuilds over a pending pick', () =
 });
 
 describe('v154 version markers', () => {
-  it('APP_VERSION, version.json and package.json are all 191', () => {
+  it('APP_VERSION, version.json and package.json are all 192', () => {
     const app = createAppContext();
-    assert.equal(app.get('APP_VERSION'), 191);
-    assert.equal(VERSION_JSON.version, 191);
-    assert.equal(PACKAGE_JSON.version, '191.0.0');
+    assert.equal(app.get('APP_VERSION'), 192);
+    assert.equal(VERSION_JSON.version, 192);
+    assert.equal(PACKAGE_JSON.version, '192.0.0');
   });
 
-  it('sw.js cache is school-saathi-v191 with ?v=153 assets', () => {
-    assert.match(SW_SRC, /CACHE_NAME = 'school-saathi-v191'/);
-    assert.ok(SW_SRC.includes('app.js?v=191'), 'app.js?v=191 missing from sw.js precache');
+  it('sw.js cache is school-saathi-v192 with ?v=153 assets', () => {
+    assert.match(SW_SRC, /CACHE_NAME = 'school-saathi-v192'/);
+    assert.ok(SW_SRC.includes('app.js?v=192'), 'app.js?v=192 missing from sw.js precache');
   });
 });
