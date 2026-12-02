@@ -733,72 +733,15 @@ function sbSetStatus(st, detail) {
       var sl43 = document.getElementById('sbStatusLine'); if (sl43) sl43.textContent = txt43;
       var lg43 = document.getElementById('sbStatus'); if (lg43) lg43.textContent = txt43;
       sbSyncDetailsRefresh(); // v53: keep the Settings sync-details section in step
-      sbOfflineChipRefresh(); // B7: the topbar chip follows every status change
+      // v186: topbar sync chip removed — sync status + Sync now live
+      // in Settings → Server Backup only (no always-visible chip).
     }
   } catch (e2) {}
 }
-function sbOfflineChipRefresh() {
-  // v185 Q-7: the offline/pending chip in the topbar — the app's only
-  // always-visible connectivity indicator (the status line lives on the
-  // login screen / Settings only). Now a real <button> with the
-  // .sync-chip class (styles.css) instead of inline cssText, with
-  // plain-language text and a tap action (Settings → Sync details).
-  // Amber while changes wait to upload, green "✓ Backed up" when the
-  // outbox is empty and the last cycle synced, red when the last cycle
-  // failed under THIS build. Hidden for local-only schools /
-  // non-school roles / no session (as before), and hidden when no sync
-  // has ever run — claiming "Backed up" with no status record would
-  // repeat the v47 mistake. The outbox is only READ here — this UI
-  // never flushes, deletes or modifies any outbox row.
-  try {
-    if (typeof document === 'undefined' || !document.querySelector) return;
-    var bar = document.querySelector('.topbar');
-    if (!bar) return;
-    var chip = document.getElementById('offlineChip');
-    var show = false, txt = '', cls = 'sync-chip';
-    if (state && state.user && state.user.role === 'school' && state.sb && state.sb.uid) {
-      var left = 0;
-      try { left = sbOutboxLoad(state.sb.uid).length; } catch (e) {}
-      var st = null;
-      try { st = sbLoadStatus(); } catch (e2) {}
-      var failed = !!(st && st.state === 'failed' && st.v === APP_VERSION);
-      if (failed) { show = true; txt = t('sbSyncChipFailed'); cls = 'sync-chip fail'; }
-      else if (left > 0 && !sbIsOnline()) { show = true; txt = t('sbSyncChipOffline').replace('{n}', String(left)); }
-      else if (left > 0) { show = true; txt = t('sbSyncChipPending').replace('{n}', String(left)); }
-      else if (st && st.state === 'synced') { show = true; txt = t('sbSyncChipBackedUp'); cls = 'sync-chip ok'; }
-      else if (st && (st.state === 'syncing' || st.state === 'uploading' || st.state === 'pending')) { show = true; txt = t('sbSyncChipSyncing'); }
-    }
-    if (!show) { if (chip) chip.classList.add('hidden'); return; }
-    if (!chip) {
-      chip = document.createElement('button');
-      chip.type = 'button';
-      chip.id = 'offlineChip';
-      chip.className = 'sync-chip';
-      chip.setAttribute('aria-label', 'Sync details');
-      chip.onclick = function () { sbOpenSyncDetails(); };
-      var sp = bar.querySelector('.spacer');
-      if (sp && sp.parentNode && sp.parentNode.insertBefore) sp.parentNode.insertBefore(chip, sp.nextSibling);
-      else if (bar.appendChild) bar.appendChild(chip);
-    }
-    chip.className = cls;
-    chip.textContent = txt;
-    chip.title = txt;
-    chip.classList.remove('hidden');
-  } catch (e2) {}
-}
-function sbOpenSyncDetails() {
-  // v185 Q-7: the sync chip's tap target — Settings → Sync details.
-  try {
-    if (typeof go === 'function') go('settings');
-    else if (typeof state !== 'undefined' && state) { state.view = 'settings'; if (typeof renderPage === 'function') renderPage(); }
-    setTimeout(function () {
-      try {
-        var el = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('sbSyncDetails') : null;
-        if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView();
-      } catch (e) {}
-    }, 80);
-  } catch (e2) {}
-}
+// v186: topbar sync chip removed at the user's request ("Backed up"
+// must not show at the top). The chip refresh + tap-target functions
+// were deleted with it; sync status lives on the Settings status line
+// and in Server Backup details, and "Sync now" stays in sbSyncDetailsHtml.
 function sbSyncNow(btn) {
   // v185 Q-7: manual "Sync now" in Settings → Sync details. Triggers
   // ONE existing sync cycle (sbSyncCycle) and shows its result in the
@@ -8362,7 +8305,6 @@ function renderApp() {
   if (state.view === 'dashboard') $('topTitle').textContent = t('dashboard');
   var crumbName148 = prof.city ? prof.name + ', ' + prof.city : prof.name; // v148 (bug 3): same no-city guard as the sidebar
   $('topCrumb').textContent = state.role === 'school' ? crumbName148 : (state.role === 'student' ? t('stuDashboard') : state.role === 'parent' ? t('parentDash') : state.role === 'principal' ? t('principalDash') : state.role === 'staff' ? t('staffDash') : state.role === 'accountant' ? t('accountantDash') : state.role === 'superadmin' ? t('superAdminDash') : t('tchrDashboard')); // v86: a parent's top crumb says Parent Dashboard, never Teacher Dashboard; v88b: a principal's says Principal Dashboard; v91: a staff member's says Staff Dashboard, an accountant's says Accountant Dashboard; v94: a super admin's says Super Admin Dashboard
-  sbOfflineChipRefresh(); // B7 (M-26): the topbar chip is re-driven on every render
   sbStorageWarnRender(); // B17/B18: re-show the sticky storage warning (if any) on every render
   renderPage();
 }
@@ -9648,7 +9590,6 @@ document.addEventListener('DOMContentLoaded', function () {
     // moment the app comes back (online, tab visible, window focused).
     // Fire-and-forget; a failed cycle retries on the next trigger.
     window.addEventListener('online', function () {
-      sbOfflineChipRefresh(); // B7: the chip clears the moment we are back
       if (state.user && state.user.role === 'school' && state.sb) sbSyncBackgroundTick(); // v53: skip when a cycle is in flight
       // v34 (P1-7/P1-8): queued support requests and admission
       // applications retry the moment the device is back online.
@@ -9657,10 +9598,6 @@ document.addEventListener('DOMContentLoaded', function () {
       // v37: re-check for a newer build when the device comes online.
       try { checkAppUpdate().catch(function () {}); } catch (e2) {}
     });
-    // B7 (M-26): previously NO offline listener existed at all — only
-    // 'online'. Going offline now refreshes the chip at once instead
-    // of waiting for the next render or status write.
-    window.addEventListener('offline', function () { sbOfflineChipRefresh(); });
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'visible' && state.user && state.user.role === 'school' && state.sb) sbSyncBackgroundTick(); // v53: skip when a cycle is in flight
     });

@@ -8,13 +8,17 @@ const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const CSS = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
 const AI_SRC = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'ai-center.js'), 'utf8');
 const APP_SRC = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+const I18N_SRC = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'i18n.js'), 'utf8');
 
 // v185 — UI quick wins, Batch 1 (UI-UPGRADES-PROPOSAL §(c) Q-1–Q-8 + M-6).
 // Harness coverage for the behaviours the harness can see: rendered AI
-// Center HTML (aiCenterPage), the sync chip / sync-details renderers,
-// the #signup boot branch, and source pins for the CSS rules (the harness
-// has no viewport — the ≤760px layout itself is verified by the
-// parent's device-browser pass, as for every earlier responsive change).
+// Center HTML (aiCenterPage), the sync-details renderers, the #signup
+// boot branch, and source pins for the CSS rules (the harness has no
+// viewport — the ≤760px layout itself is verified by the parent's
+// device-browser pass, as for every earlier responsive change).
+// v186: the Q-7 topbar sync chip was removed at the user's request —
+// the Q-7 tests below now pin the NEW contract (no chip anywhere;
+// sync status + Sync now live in Settings → Server Backup).
 
 function renderAi(app, tab, opts = {}) {
   const approvals = JSON.stringify(opts.approvals || []);
@@ -146,9 +150,10 @@ describe('v185 Q-5 — approvals count shows "—" until loaded, then always', (
 });
 
 // --- v185 Q-6 / Q-7 helpers: a fake DOM with a real topbar node so the
-// sync chip can be created and inspected (harness default querySelector
-// returns null, so the chip would early-return). Mirrors the v150
-// __els150 pattern, plus a topbar with a .spacer insert point.
+// tests can assert NOTHING is inserted into it (v186: the sync chip is
+// gone; the bar + spacer stubs stay so the no-insertion assertion has
+// something to observe). Mirrors the v150 __els150 pattern, plus a
+// topbar with a .spacer insert point.
 const SCHOOL = `{uid:'u1', name:'Test Sunrise School', school:'Test Sunrise School', email:'test@sunrise.test', role:'school', sbUid:'sb-u1'}`;
 function appWithTopbar() {
   const app = createAppContext();
@@ -224,71 +229,73 @@ describe('v185 Q-6 — topbar on phones: 40px targets, icon-only Dark', () => {
     assert.equal(app.run(`__els185['themeBtn'].textContent`), '🌙', 'light mode shows 🌙');
     assert.equal(app.run(`toggleTheme()`), 'dark', 'toggleTheme return value unchanged');
   });
-  test('topbar still fits at 360px with the chip visible (CSS/layout reasoning)', () => {
-    // Fixed-width items at <=760px: hamburger 44 + chip capped at 118 +
-    // हिंदी ~46 + 🌙 ~34 + Logout ~60 + 5 gaps × 6 + topbar padding 20
-    // ≈ 352px < 360px. The title is the only shrinkable item
-    // (.top-titles min-width:0 + h1 ellipsis) and overflow-x is hidden
-    // globally, so the bar cannot overflow even if a label runs long.
-    assert.match(CSS, /\.sync-chip\{max-width:118px;overflow:hidden;text-overflow:ellipsis\}/);
+  test('topbar still fits at 360px with no chip (v186: chip removed; CSS/layout reasoning)', () => {
+    // Fixed-width items at <=760px (v186: the sync chip is gone):
+    // hamburger 44 + हिंदी ~46 + 🌙 ~34 + Logout ~60 + 4 gaps × 6 +
+    // topbar padding 20 ≈ 228px < 360px. The title is the only
+    // shrinkable item (.top-titles min-width:0 + h1 ellipsis) and
+    // overflow-x is hidden globally, so the bar cannot overflow even
+    // if a label runs long.
+    assert.doesNotMatch(CSS, /\.sync-chip\{/, 'no .sync-chip rule survives (v186: chip removed)');
     assert.match(CSS, /\.top-titles\{min-width:0\}/);
     assert.match(CSS, /html,body,\.app,\.main\{overflow-x:hidden;max-width:100%\}/);
     assert.match(CSS, /\.topbar \.btn\.ghost\.sm\{[^}]*white-space:nowrap;flex:none\}/);
   });
 });
 
-describe('v185 Q-7 — sync chip: class-based, tappable, plain language + Sync now', () => {
-  test('chip is a button with .sync-chip (no inline cssText) and plain-language text', () => {
+describe('v186 — topbar sync chip removed: no chip in any state, sync lives in Settings/Server Backup', () => {
+  // The v185 Q-7 tests pinned the chip's creation, states, Hindi text
+  // and tap. v186 removes the chip at the user's request ("Backed up"
+  // must not show at the top). These tests pin the NEW contract:
+  // nothing is ever inserted into the topbar, the chip code + CSS +
+  // keys are gone, and sync status + Sync now stay reachable in
+  // Settings → Server Backup (status line + sync-details section).
+  test('no sync chip is created in the topbar in any sync state', () => {
     const app = appWithTopbar();
     loginSchool185(app, true);
     seedOutbox(app, 61);
-    app.run('sbOfflineChipRefresh()');
-    const chip = app.run('__bar185.inserted');
-    assert.ok(chip, 'chip was created and inserted after the spacer');
-    assert.equal(chip.tagName, 'BUTTON', 'chip is a <button>, not a <span>');
-    assert.equal(chip.className, 'sync-chip', 'amber pending state');
-    assert.equal(chip.textContent, '61 changes waiting to upload — tap to view');
-    assert.equal(chip.title, '61 changes waiting to upload — tap to view', 'full text in title (mobile ellipsis)');
-    assert.equal(typeof chip.onclick, 'function', 'chip is tappable');
-    assert.doesNotMatch(APP_SRC, /chip\.style\.cssText/, 'no inline cssText chip styling survives');
-    assert.match(CSS, /\.sync-chip\{font-size:12px;padding:4px 10px;border-radius:999px;border:1px solid #FCD34D;background:#FEF3C7;color:#92400E/);
+    app.run('sbSetStatus("synced")');
+    app.run('sbSetStatus("failed", "ss_students: insert failed")');
+    app.run('navigator.onLine = false; renderApp();');
+    assert.equal(app.run('__bar185.inserted'), null, 'no chip inserted after the spacer in any state');
+    assert.equal(app.run(`document.getElementById('offlineChip')`), null, 'no offlineChip element exists');
+    assert.doesNotMatch(APP_SRC, /sbOfflineChipRefresh/, 'chip refresh function is gone');
+    assert.doesNotMatch(APP_SRC, /offlineChip/, 'no offlineChip id reference survives');
+    assert.doesNotMatch(APP_SRC, /sbSyncChip/, 'no chip i18n key is used in app.js');
+    assert.doesNotMatch(I18N_SRC, /sbSyncChip/, 'chip keys removed from the i18n tables');
+    assert.doesNotMatch(APP_SRC, /sbOpenSyncDetails/, 'chip tap target is gone');
+    assert.doesNotMatch(CSS, /\.sync-chip/, 'no .sync-chip CSS survives');
   });
-  test('chip states: offline amber, backed-up green, failed red, hidden when never synced', () => {
+  test('sync status still shows on the Settings status line', () => {
     const app = appWithTopbar();
     loginSchool185(app, true);
-    seedOutbox(app, 61);
-    app.run('navigator.onLine = false; sbOfflineChipRefresh()');
-    assert.equal(app.run('__bar185.inserted.textContent'), 'Offline — 61 changes waiting to sync — tap to view');
-    assert.equal(app.run('__bar185.inserted.className'), 'sync-chip');
-    app.run('navigator.onLine = true; sbOutboxSave("sb-u1", []); sbSetStatus("synced"); sbOfflineChipRefresh()');
-    assert.equal(app.run('__bar185.inserted.textContent'), '✓ Backed up');
-    assert.equal(app.run('__bar185.inserted.className'), 'sync-chip ok');
-    app.run('sbSetStatus("failed", "ss_students: insert failed"); sbOfflineChipRefresh()');
-    assert.equal(app.run('__bar185.inserted.textContent'), 'Backup failed — tap to view');
-    assert.equal(app.run('__bar185.inserted.className'), 'sync-chip fail');
-    // Fresh login, empty outbox, no status record ever written: no chip —
-    // the app must not claim "Backed up" before any cycle has run (v47).
-    const fresh = appWithTopbar();
-    loginSchool185(fresh, true);
-    fresh.run('sbOfflineChipRefresh()');
-    assert.equal(fresh.run('__bar185.inserted'), null, 'no chip before the first sync status exists');
+    app.run('sbSetStatus("synced")');
+    assert.match(app.run(`__els185['sbStatusLine'].textContent`), /Backed up to the server\./, 'status line in Settings shows the synced state');
+    app.run('sbSetStatus("failed", "ss_students: insert failed")');
+    assert.match(app.run(`__els185['sbStatusLine'].textContent`), /Backup failed/, 'status line shows the failed state');
   });
-  test('chip text is bilingual (Hindi)', () => {
+  test('Server Backup details carry the status + Sync now (bilingual)', () => {
     const app = appWithTopbar();
     loginSchool185(app, true);
-    seedOutbox(app, 61);
-    app.run('curLang = "hi"; sbOfflineChipRefresh()');
-    assert.equal(app.run('__bar185.inserted.textContent'), '61 बदलाव अपलोड होने बाकी हैं — देखने के लिए टैप करें');
+    app.run(`setLang('hi')`);
+    app.run('sbSetStatus("synced")');
+    const details = app.run('sbSyncDetailsHtml()');
+    assert.ok(details.includes('सिंक विवरण'), 'sync-details title in Hindi');
+    assert.ok(details.includes('अभी सिंक करें'), 'Sync now label in Hindi');
+    assert.ok(details.includes('बाकी अपलोड'), 'pending-uploads count in Hindi');
+    assert.match(app.run(`sbStatusText()`), /सर्वर पर बैकअप हो गया/, 'status text renders in Hindi');
+    app.run(`setLang('en')`);
+    const en = app.run('sbSyncDetailsHtml()');
+    assert.ok(en.includes('Sync details'), 'sync-details section present in English');
+    assert.ok(en.includes('Pending uploads'), 'pending-uploads count shown');
+    assert.ok(en.includes('Sync now'), 'Sync now button stays in Server Backup');
   });
-  test('tapping the chip opens Settings and scrolls to Sync details', async () => {
+  test('chip tap path is gone; Settings navigation still works', () => {
     const app = appWithTopbar();
     loginSchool185(app, true);
-    seedOutbox(app, 61);
-    app.run('sbOfflineChipRefresh()');
-    app.run('__bar185.inserted.onclick()');
-    assert.equal(app.run('state.view'), 'settings', 'chip tap navigates to Settings');
-    await new Promise((r) => setTimeout(r, 200));
-    assert.equal(app.run('__scrolled185'), true, 'Sync details scrolled into view');
+    assert.doesNotMatch(APP_SRC, /sbOpenSyncDetails/, 'chip tap target removed from source');
+    app.run(`go('settings')`);
+    assert.equal(app.run('state.view'), 'settings', 'Settings still reachable by navigation');
   });
   test('Sync details has a "Sync now" button wired to one existing cycle', async () => {
     const app = appWithTopbar();
@@ -355,7 +362,9 @@ describe('v185 M-6 — CSS hygiene: no dead/duplicated rules, no visual change',
     // across files; the pin that matters is "none removed from app.js".)
     assert.ok((APP_SRC.match(/onclick="/g) || []).length >= 82, 'inline onclick handlers intact (CSP load-bearing)');
     assert.ok(APP_SRC.includes('onclick="sbSyncNow(this)"'), 'Sync-now button wires via inline onclick');
-    assert.ok(APP_SRC.includes('chip.onclick = function () { sbOpenSyncDetails(); };'), 'sync chip wires its click handler');
+    // v186: the sync chip is gone, so its property-assigned click
+    // handler (chip.onclick = sbOpenSyncDetails) is gone with it —
+    // no chip assertion here anymore; the Q-7 block pins its absence.
   });
 });
 
