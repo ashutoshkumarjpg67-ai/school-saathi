@@ -973,6 +973,36 @@ html,body,.app,.main{overflow-x:hidden;max-width:100%}
 button,a,select,input,.tab-btn,.action-card,.ot-opt-card{touch-action:manipulation}
 .page .card,.tbl-wrap tbody tr{content-visibility:auto;contain-intrinsic-size:auto 56px}
 
+/* v197: Professional 2-Column Enterprise AI Command Center Workspace */
+.ai-hero-compact{padding:14px 18px;margin-bottom:12px}
+.ai-hero-compact h2{font-size:18.5px;margin-top:4px}
+.ai-hero-compact p{font-size:12.5px}
+.ai-workspace{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:14px;align-items:start}
+.ai-main-stage{min-width:0;display:flex;flex-direction:column;gap:12px}
+.ai-side-rail{min-width:0;display:flex;flex-direction:column;gap:12px;position:sticky;top:72px}
+.ai-rail-title{font-size:13px;font-weight:800;color:var(--text);margin-bottom:10px;letter-spacing:-.01em}
+.ai-pulse-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.ai-pulse-item{padding:8px 10px;border-radius:10px;border:1px solid var(--border);background:var(--bg-soft);display:flex;flex-direction:column;gap:2px}
+.ai-pulse-item .lbl{font-size:11px;font-weight:600;color:var(--muted);line-height:1.25}
+.ai-pulse-item .val{font-size:14.5px;font-weight:800;color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ai-prompts-box{padding:12px 16px}
+.ai-prompts-sum{font-size:13.5px;font-weight:800;color:var(--blue);cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between}
+.ai-prompts-sum::-webkit-details-marker{display:none}
+.ai-prompts-sum::after{content:'▾';font-size:12px;color:var(--muted);transition:transform .15s}
+.ai-prompts-box[open] .ai-prompts-sum::after{transform:rotate(180deg)}
+.ai-main-stage .ai-chat-box{min-height:290px;max-height:56vh}
+[data-theme="dark"] .ai-pulse-item{background:#161F30;border-color:var(--border-2)}
+[data-theme="dark"] .ai-prompts-sum{color:#FDE68A}
+@media (max-width:1040px){
+  .ai-workspace{grid-template-columns:1fr}
+  .ai-side-rail{position:static}
+  .ai-pulse-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media (max-width:600px){
+  .ai-pulse-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
+
 
 
 

@@ -922,8 +922,8 @@ function aiCenterPage() {
     return '<button type="button" class="tab-btn' + (aiState.tab === tb[0] ? ' on' : '') + '" data-ai-tab="' + tb[0] + '"><span class="ai-tab-ic">' + tb[1] + '</span> ' + esc(tb[2]) + (tb[3] ? ' ' + tb[3] : '') + '</button>';
   }).join('') + '</div>';
 
-  var hero = '<div class="ai-hero"><div><span class="ai-badge">✨ ENTERPRISE AI OS • VOICE + TEXT</span><h2>' + (hi ? 'School Saathi AI कमांड सेंटर' : 'School Saathi AI Command Center') + '</h2>' +
-    '<p>' + (hi ? 'एक ही जगह से बोलकर (🎤 हिंदी/अंग्रेज़ी) या लिखकर कोई भी स्कूल काम करवाएँ — हर बदलाव आपकी अनुमति से ही लागू होगा।' : 'Speak (🎤 Hindi/English) or type from one place to run any school task — every write action requires your explicit approval.') + '</p></div>' +
+  var hero = '<div class="ai-hero ai-hero-compact"><div><span class="ai-badge">✨ ENTERPRISE AI OS • VOICE + TEXT</span><h2>' + (hi ? 'School Saathi AI कमांड सेंटर' : 'School Saathi AI Command Center') + '</h2>' +
+    '<p>' + (hi ? 'एक ही जगह से बोलकर (हिंदी/अंग्रेज़ी) या लिखकर स्कूल का हर काम करवाएँ — हर बदलाव आपकी अनुमति से ही लागू होगा।' : 'Speak (Hindi/English) or type from one workspace to run any school task — every write action requires your approval.') + '</p></div>' +
     '<div class="toolbar"><button type="button" class="btn ai-gold-btn" onclick="aiToggleVoice(\'aiOmniInput\')">' + aiIconSvg('mic') + (hi ? ' बोलकर पूछें' : ' Speak Command') + '</button>' +
     '<button type="button" class="btn ghost btn-hero" onclick="aiSetTab(\'chat\')">💬 ' + (hi ? 'चैट खोलें' : 'Open Chat') + '</button></div></div>';
 
@@ -1037,11 +1037,34 @@ function aiCenterPage() {
       (histRows ? histRows : (aiState.messages.length ? '<p class="muted">' + aiState.messages.length + ' messages in current session.</p>' : '<div class="empty">' + (hi ? 'अभी कोई पिछली AI बातचीत नहीं है।' : 'No previous AI conversations yet.') + '</div>')) +
     '</div>';
 
-    // v187: single-focus input UX — when a conversation is active, omit the duplicate omniCard
-    // and lift chatCard to the top so there is only ONE Voice+Text input bar on screen.
-    content = aiState.messages.length
-      ? (chatCard + statsHtml + insightsStrip + quickSection + historyCard)
-      : (omniCard + statsHtml + insightsStrip + quickSection + chatCard + historyCard);
+    // v197: Professional 2-column Enterprise AI Workspace
+    // Left main stage: Chat + Quick Command Starters (single clean focus)
+    // Right context rail: Compact Live School Pulse KPIs + Previous Conversations sidebar
+    var pulseCard = '<div class="card ai-pulse-card">' +
+      '<div class="ai-rail-title">📊 ' + (hi ? 'लाइव स्कूल इनसाइट्स (असली डेटा)' : 'Live School Insights (Real Data Only)') + '</div>' +
+      '<div class="ai-pulse-grid">' +
+        '<div class="ai-pulse-item"><div class="lbl">' + (hi ? 'नामांकित छात्र' : 'Enrolled Students') + '</div><div class="val">' + (dashLoading186 ? skVal : m.students) + '</div></div>' +
+        '<div class="ai-pulse-item"><div class="lbl">' + (hi ? 'कुल फीस वसूली' : 'Fees Collected') + '</div><div class="val">' + (dashLoading186 ? skVal : (typeof inr === 'function' ? inr(m.collected) : '₹' + m.collected)) + '</div></div>' +
+        '<div class="ai-pulse-item"><div class="lbl">' + (hi ? 'बकाया फीस' : 'Pending Dues') + '</div><div class="val">' + (dashLoading186 ? skVal : (typeof inr === 'function' ? inr(m.pending) : '₹' + m.pending)) + '</div></div>' +
+        '<div class="ai-pulse-item"><div class="lbl">' + (hi ? 'फीस वसूली दर' : 'Fee Collection Rate') + '</div><div class="val">' + (dashLoading186 ? skVal : (feePct !== null ? feePct + '%' : '—')) + '</div></div>' +
+        '<div class="ai-pulse-item"><div class="lbl">' + (hi ? 'अटेंडेंस दिन' : 'Attendance Days Recorded') + '</div><div class="val">' + (dashLoading186 ? skVal : m.attDays) + '</div></div>' +
+        '<div class="ai-pulse-item pointer" onclick="aiSetTab(\'approvals\')"><div class="lbl">' + (hi ? 'पेंडिंग अप्रूवल' : 'Pending Approvals') + '</div><div class="val">' + (aiState.approvalsLoaded ? pendApprCount : '—') + '</div></div>' +
+        '<div class="ai-pulse-item"><div class="lbl">' + (hi ? 'एडमिशन आवेदन' : 'Pending Admission Requests') + '</div><div class="val">' + (dashLoading186 ? skVal : m.pendAdm) + '</div></div>' +
+        '<div class="ai-pulse-item"><div class="lbl">' + (hi ? 'सक्रिय नोटिस' : 'Active Notices') + '</div><div class="val">' + (dashLoading186 ? skVal : m.notices) + '</div></div>' +
+      '</div></div>';
+
+    var promptsSection = '<details class="card ai-prompts-box"' + (aiState.messages.length ? '' : ' open') + '>' +
+      '<summary class="ai-prompts-sum">✨ ' + (hi ? 'त्वरित AI कमांड्स (1-क्लिक प्रॉम्प्ट्स)' : 'Quick AI Commands (1-Click Prompts)') + '</summary>' +
+      '<div class="mt-10">' + quickSection + '</div></details>';
+
+    var mainStage = aiState.messages.length
+      ? (chatCard + promptsSection)
+      : (omniCard + chatCard + promptsSection);
+
+    content = '<div class="ai-workspace">' +
+      '<div class="ai-main-stage">' + mainStage + '</div>' +
+      '<aside class="ai-side-rail">' + pulseCard + historyCard + '</aside>' +
+    '</div>';
   } else if (aiState.tab === 'approvals') {
     var apprHtml = aiState.approvals.length
       ? aiState.approvals.map(function (ap) {
