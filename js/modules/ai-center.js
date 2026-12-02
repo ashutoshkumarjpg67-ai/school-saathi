@@ -753,6 +753,7 @@ function aiOpenConversation(convId) {
           sender: m.sender,
           agent: m.agent_name || 'AI',
           content: m.content || '',
+          at: m.created_at || '',
           stagedApproval: (m.structured_json && m.structured_json.stagedApproval) || null
         };
       });
@@ -970,9 +971,15 @@ function aiCenterPage() {
                 '<button type="button" class="ai-mini-btn" onclick="aiCopyMsg(' + idx + ')">📋 ' + (hi ? 'कॉपी' : 'Copy') + '</button>' +
               '</div>'
             : '';
-          return '<div class="ai-msg ' + (isU ? 'user' : 'bot') + '"><div class="ai-msg-meta">' + (isU ? (hi ? 'आप' : 'You') : ('🤖 ' + esc(ms.agent || 'AI'))) + '</div><div class="ai-msg-body">' + aiRenderSafeMd(ms.content) + relog + apprCard + toolLine + actions + '</div></div>';
+          var dtTag = ms.at ? ' · ' + esc(String(ms.at).slice(0, 10)) : '';
+          return '<div class="ai-msg ' + (isU ? 'user' : 'bot') + '"><div class="ai-msg-meta">' + (isU ? (hi ? 'आप' : 'You') : ('🤖 ' + esc(ms.agent || 'AI'))) + dtTag + '</div><div class="ai-msg-body">' + aiRenderSafeMd(ms.content) + relog + apprCard + toolLine + actions + '</div></div>';
         }).join('')
       : '<div class="empty">' + (hi ? '🎤 माइक दबाकर बोलें या नीचे लिखें — जैसे "आज की रिपोर्ट दो" या "शीतकालीन अवकाश का नोटिस लिखो"। छात्रों का आधार/फ़ोन अपने-आप सुरक्षित रहता है।' : 'Tap 🎤 Speak or type below — e.g. "Give today\'s school briefing" or "Draft a winter holiday notice in Hindi and English". Student PII is automatically redacted.') + '</div>';
+    var lastMsgDate = aiState.messages.length ? String(aiState.messages[aiState.messages.length - 1].at || '').slice(0, 10) : '';
+    var todayIso186 = aiIstToday().iso;
+    var staleConvBanner = (lastMsgDate && lastMsgDate < todayIso186)
+      ? '<div class="notice mb-8"><div class="head-row"><span>🕘 ' + (hi ? 'यह ' + esc(lastMsgDate) + ' की पुरानी बातचीत है — आज (' + esc(todayIso186) + ') का ताज़ा डेटा जानने के लिए नया सवाल पूछें या नई चैट शुरू करें।' : 'Viewing past chat from ' + esc(lastMsgDate) + ' — ask a new question below or start a New Chat for today\'s (' + esc(todayIso186) + ') live data.') + '</span><button type="button" class="btn sm" onclick="aiNewChat()">+ ' + (hi ? 'नई चैट' : 'New Chat') + '</button></div></div>'
+      : '';
     var selAgent = aiState.agent === 'auto' ? null : allowed.filter(function (a) { return a.id === aiState.agent; })[0];
     var selTitle = aiState.agent === 'auto'
       ? (hi ? '✨ ऑटो-रूट (सही एजेंट अपने-आप चुनें)' : '✨ Auto-Route (Orchestrator)')
@@ -982,6 +989,7 @@ function aiCenterPage() {
       '<button type="button" class="btn ghost sm" onclick="aiToggleAutoSpeak()">' + (aiState.autoSpeak ? '🔊 ON' : '🔇 OFF') + '</button>' +
       (aiState.messages.length ? '<button type="button" class="btn ghost sm" onclick="aiNewChat()">+ ' + (hi ? 'नई चैट' : 'New Chat') + '</button>' : '') +
       '</div></div>' +
+      staleConvBanner +
       '<div class="ai-chat-box">' + msgsHtml + (aiState.sending ? '<div class="ai-msg bot"><div class="ai-msg-body">⏳ ' + (hi ? 'सोच रहा है…' : 'Thinking…') + '</div></div>' : '') + '</div>' +
       '<form class="ai-chat-form" onsubmit="return aiSendChat(event)">' +
         aiVoiceControlsHtml('aiChatInput', hi) +

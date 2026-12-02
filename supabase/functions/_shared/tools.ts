@@ -135,11 +135,11 @@ export async function fetchAuthorizedContext(admin: any, auth: AuthContext, agen
 
   // Principal AI: Executive school-wide snapshot
   if (agent === 'principal') {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = istToday().iso;
     const [stuR, attR, feeR, admR, apprR, ntR] = await Promise.all([
       admin.from('ss_students').select('id, cls, status').eq('school_id', sid),
       admin.from('ss_attendance').select('status, cls').eq('school_id', sid).eq('att_date', today),
-      admin.from('ss_fee_records').select('amount, status').eq('school_id', sid),
+      admin.from('ss_fee_records').select('amount, status, record_date').eq('school_id', sid),
       admin.from('ss_admission_requests').select('id').eq('school_id', sid).eq('status', 'Pending'),
       admin.from('ss_ai_action_approvals').select('id').eq('school_id', sid).eq('status', 'pending'),
       admin.from('ss_notices').select('title, notice_date').eq('school_id', sid).order('notice_date', { ascending: false }).limit(5),
@@ -149,12 +149,14 @@ export async function fetchAuthorizedContext(admin: any, auth: AuthContext, agen
     const pres = att.filter((a: { status: string }) => a.status === 'Present').length;
     const fees = feeR.data || [];
     const collected = fees.filter((f: { status: string }) => f.status === 'Collected').reduce((s: number, f: { amount: number }) => s + Number(f.amount || 0), 0);
+    const todayCollected = fees.filter((f: { status: string; record_date?: string }) => f.status === 'Collected' && String(f.record_date || '').slice(0, 10) === today).reduce((s: number, f: { amount: number }) => s + Number(f.amount || 0), 0);
     const pending = fees.filter((f: { status: string }) => f.status !== 'Collected').reduce((s: number, f: { amount: number }) => s + Number(f.amount || 0), 0);
     return JSON.stringify({
       date: today,
       enrolled_students: stus.length,
       today_attendance_marked: att.length,
       today_present: pres,
+      today_fees_collected_inr: todayCollected,
       fees_collected_inr: collected,
       fees_pending_inr: pending,
       pending_admissions: (admR.data || []).length,
@@ -202,20 +204,32 @@ export async function fetchAuthorizedContext(admin: any, auth: AuthContext, agen
 
   // Finance AI: Fee structure, collection & pending breakdown (zero student names/phones)
   if (agent === 'finance') {
-    const [feeR, structR] = await Promise.all([
-      admin.from('ss_fee_records').select('cls, month, fee_type, amount, status').eq('school_id', sid),
+    const today = istToday().iso;
+    const [feeR, structR, stuR] = await Promise.all([
+      admin.from('ss_fee_records').select('cls, month, fee_type, amount, status, record_date').eq('school_id', sid),
       admin.from('ss_fee_structure').select('cls, fee_type, amount').eq('school_id', sid).limit(60),
+      admin.from('ss_students').select('id, status').eq('school_id', sid),
     ]);
     const byClass: Record<string, { collected: number; pending: number }> = {};
-    let totalCol = 0, totalPend = 0;
-    for (const f of (feeR.data || []) as { cls: string; amount: number; status: string }[]) {
+    let totalCol = 0, totalPend = 0, todayCol = 0;
+    for (const f of (feeR.data || []) as { cls: string; amount: number; status: string; record_date?: string }[]) {
       const amt = Number(f.amount || 0);
       const c = f.cls || 'Other';
       if (!byClass[c]) byClass[c] = { collected: 0, pending: 0 };
-      if (f.status === 'Collected') { totalCol += amt; byClass[c].collected += amt; }
-      else { totalPend += amt; byClass[c].pending += amt; }
+      if (f.status === 'Collected') {
+        totalCol += amt;
+        byClass[c].collected += amt;
+        if (String(f.record_date || '').slice(0, 10) === today) todayCol += amt;
+      } else {
+        totalPend += amt;
+        byClass[c].pending += amt;
+      }
     }
+    const enrolled = (stuR.data || []).filter((s: { status: string }) => s.status !== 'Cancelled').length;
     return JSON.stringify({
+      date_ist: today,
+      enrolled_students: enrolled,
+      today_collected_inr: todayCol,
       total_collected_inr: totalCol,
       total_pending_inr: totalPend,
       class_breakdown: byClass,
@@ -625,20 +639,37 @@ const READ_EXECUTORS: Record<string, (admin: any, auth: AuthContext, args: Recor
   },
 
   async getFeeSummary(admin, auth) {
-    const [feeR, structR] = await Promise.all([
-      admin.from('ss_fee_records').select('cls, month, fee_type, amount, status').eq('school_id', auth.schoolId),
+    const today = istToday().iso;
+    const [feeR, structR, stuR] = await Promise.all([
+      admin.from('ss_fee_records').select('cls, month, fee_type, amount, status, record_date').eq('school_id', auth.schoolId),
       admin.from('ss_fee_structure').select('cls, fee_type, amount').eq('school_id', auth.schoolId).limit(60),
+      admin.from('ss_students').select('id, status').eq('school_id', auth.schoolId),
     ]);
     const byClass: Record<string, { collected: number; pending: number }> = {};
-    let totalCol = 0, totalPend = 0;
-    for (const f of (feeR.data || []) as { cls: string; amount: number; status: string }[]) {
+    let totalCol = 0, totalPend = 0, todayCol = 0;
+    for (const f of (feeR.data || []) as { cls: string; amount: number; status: string; record_date?: string }[]) {
       const amt = Number(f.amount || 0);
       const c = f.cls || 'Other';
       if (!byClass[c]) byClass[c] = { collected: 0, pending: 0 };
-      if (f.status === 'Collected') { totalCol += amt; byClass[c].collected += amt; }
-      else { totalPend += amt; byClass[c].pending += amt; }
+      if (f.status === 'Collected') {
+        totalCol += amt;
+        byClass[c].collected += amt;
+        if (String(f.record_date || '').slice(0, 10) === today) todayCol += amt;
+      } else {
+        totalPend += amt;
+        byClass[c].pending += amt;
+      }
     }
-    return { total_collected_inr: totalCol, total_pending_inr: totalPend, class_breakdown: byClass, fee_structure_entries: (structR.data || []).length };
+    const enrolled = (stuR.data || []).filter((s: { status: string }) => s.status !== 'Cancelled').length;
+    return {
+      date_ist: today,
+      enrolled_students: enrolled,
+      today_collected_inr: todayCol,
+      total_collected_inr: totalCol,
+      total_pending_inr: totalPend,
+      class_breakdown: byClass,
+      fee_structure_entries: (structR.data || []).length,
+    };
   },
 
   async getAttendance(admin, auth, args) {
