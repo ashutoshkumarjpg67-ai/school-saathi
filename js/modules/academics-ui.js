@@ -685,7 +685,10 @@ function noticesPage() {
   // v126: the school can fix or remove a notice — every other role sees
   // the plain list (teachers view notices only, v35).
   var canEdit126 = state.role === 'school';
-  var items = db.notices.map(function (n) {
+  var sortedNotices = (db.notices || []).slice().sort(function (a, b) {
+    return String(b.date || '').localeCompare(String(a.date || ''));
+  });
+  var items = sortedNotices.map(function (n) {
     return '<div class="notice"><b>' + esc(n.title) + '</b><span>' + esc(n.date) + '</span><p>' + esc(n.body) + '</p>' +
       (canEdit126 ? '<button class="btn" onclick="editNotice(\'' + n.id + '\')">✎ ' + t('editNotice') + '</button><button class="btn danger" onclick="deleteNotice(\'' + n.id + '\')">🗑 ' + t('deleteNotice') + '</button>' : '') + '</div>';
   }).join('');

@@ -202,7 +202,7 @@ Deno.serve(async (req: Request) => {
       systemInstruction: systemInstruction + '\n\nTOOLS: You have function tools for school data. When the user asks for numbers, lists, or an action, call the right tool instead of guessing — report ONLY what the tools return. A write tool never writes directly: it stages an approval for a human. If the user asks you to remember something, emit a [REMEMBER]kind:key: value[/REMEMBER] block (kind = fact, preference, decision or note).',
       messages: [...history, { role: 'user', text: red.redacted }],
       tools: toolDecls,
-      maxOutputTokens: 2048,
+      maxOutputTokens: 512,
     });
     if (toolRound.ok && toolRound.functionCalls.length > 0) {
       toolTokensIn = toolRound.tokensIn;

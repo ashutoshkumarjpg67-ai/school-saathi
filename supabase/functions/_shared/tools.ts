@@ -553,18 +553,22 @@ const READ_EXECUTORS: Record<string, (admin: any, auth: AuthContext, args: Recor
     const [stuR, attR, feeR, admR, apprR] = await Promise.all([
       scoped(admin.from('ss_students').select('id, cls, status')).eq('school_id', sid),
       scoped(admin.from('ss_attendance').select('status, cls')).eq('school_id', sid).eq('att_date', today),
-      scoped(admin.from('ss_fee_records').select('amount, status')).eq('school_id', sid),
+      scoped(admin.from('ss_fee_records').select('amount, status, record_date')).eq('school_id', sid),
       admin.from('ss_admission_requests').select('id').eq('school_id', sid).eq('status', 'Pending'),
       admin.from('ss_ai_action_approvals').select('id').eq('school_id', sid).eq('status', 'pending'),
     ]);
     const stus = (stuR.data || []).filter((s: { status: string }) => s.status !== 'Cancelled');
     const att = attR.data || [];
     const fees = feeR.data || [];
+    const todayCollected = fees
+      .filter((f: { status: string; record_date?: string }) => f.status === 'Collected' && String(f.record_date || '').slice(0, 10) === today)
+      .reduce((s: number, f: { amount: number }) => s + Number(f.amount || 0), 0);
     return {
       date_ist: today,
       enrolled_students: stus.length,
       today_attendance_marked: att.length,
       today_present: att.filter((a: { status: string }) => a.status === 'Present').length,
+      today_fees_collected_inr: todayCollected,
       fees_collected_inr: fees.filter((f: { status: string }) => f.status === 'Collected').reduce((s: number, f: { amount: number }) => s + Number(f.amount || 0), 0),
       fees_pending_inr: fees.filter((f: { status: string }) => f.status !== 'Collected').reduce((s: number, f: { amount: number }) => s + Number(f.amount || 0), 0),
       pending_admissions: (admR.data || []).length,

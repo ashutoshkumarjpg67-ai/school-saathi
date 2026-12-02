@@ -1046,8 +1046,11 @@ function attendancePage() {
   }
   var cls = state.attCls;
   // v34 (P1-10): rosters are enrolled students only — Cancelled/Draft
-  // never appear on the register.
-  var roster = db.students.filter(function (s) { return s.cls === cls && isEnrolledStudent(s); });
+  // never appear on the register. Sorted numerically by roll for easy roll call.
+  var roster = db.students.filter(function (s) { return s.cls === cls && isEnrolledStudent(s); })
+    .sort(function (a, b) {
+      return (Number(a.roll) || 9999) - (Number(b.roll) || 9999) || String(a.name || '').localeCompare(String(b.name || ''));
+    });
   var key = state.attDate + '|' + cls;
   var hol100 = holidayFor(state.attDate, cls); // v100: a holiday day has no register
   var recs = db.attendance[key] || {};
@@ -1071,7 +1074,7 @@ function attendancePage() {
       return '<tr><td><button class="linklike" onclick="openStudentProfile(\'' + s.id + '\')">' + esc(s.name) + '</button></td><td>' + s.roll + '</td><td>' + badgeP + '</td><td><span class="muted">—</span></td></tr>';
     }
     var notifyCell = (cur === 'Absent' || cur === 'Late')
-      ? '<button class="btn ghost sm" onclick="waAbsentAlert(\'' + s.id + '\')">💬 ' + t('waNotifyBtn') + '</button>'
+      ? '<button class="btn ghost sm nowrap" onclick="waAbsentAlert(\'' + s.id + '\')">💬 ' + t('waNotifyBtn') + '</button>'
       : '<span class="muted">—</span>';
     return '<tr><td><button class="linklike" onclick="openStudentProfile(\'' + s.id + '\')">' + esc(s.name) + '</button></td><td>' + s.roll + '</td><td><div class="mark-btns">' +
       ['Present', 'Absent', 'Late'].map(function (m) {
@@ -1394,20 +1397,21 @@ function feesPage() {
   var typeOpts = ['All'].concat(feeAllTypes()).map(function (x) {
     return '<option value="' + esc(x) + '" ' + (ty === x ? 'selected' : '') + '>' + (x === 'All' ? t('allTypes') : esc(feeTypeLabel(x))) + '</option>';
   }).join('');
-  // Load-more: the first feeLimit rows render (default 120, as before);
-  // older records are one tap away instead of unreachable.
-  var shown = Math.min(state.feeLimit || 120, list.length);
-  var rows = list.slice(0, state.feeLimit || 120).map(function (r) {
-    return '<tr><td><button class="linklike" onclick="return openFeeProfile(\'' + r.studentId + '\', event)">' + esc(r.student) + '</button></td><td>' + esc(enrOf(r.studentId)) + '</td><td>' + esc(r.cls) + '</td><td>' + r.month + '</td><td>' + esc(feeTypeLabel(feeTypeOf(r))) + '</td><td>' + inr(r.amount) + '</td><td>' + esc(r.date) + '</td>' +
+  // Load-more: render 25 rows at a time so Fees never stretches into an 18,000px page;
+  // older records are one tap away via Load more.
+  var feeCap = state.feeLimit || 25;
+  var shown = Math.min(feeCap, list.length);
+  var rows = list.slice(0, feeCap).map(function (r) {
+    return '<tr><td><button class="linklike" onclick="return openFeeProfile(\'' + r.studentId + '\', event)">' + esc(r.student) + '</button></td><td class="nowrap">' + esc(enrOf(r.studentId)) + '</td><td class="nowrap">' + esc(r.cls) + '</td><td class="nowrap">' + r.month + '</td><td class="nowrap">' + esc(feeTypeLabel(feeTypeOf(r))) + '</td><td class="nowrap">' + inr(r.amount) + '</td><td class="nowrap">' + esc(r.date) + '</td>' +
       '<td><span class="badge ' + (r.status === 'Collected' ? 'green' : 'orange') + '">' + r.status + '</span></td>' +
-      '<td>' + receiptCellForRecord(r) + '</td>' +
-      '<td>' + (r.status === 'Pending' ? (state.role === 'principal' ? '<span class="muted">—</span>' : state.role === 'accountant' ? '<button class="btn green sm" onclick="openCollectFee(\'' + r.studentId + '\',\'' + r.id + '\')">' + t('collectBtn') + '</button> ' + waReminderBtn(r.id, r.studentId) : '<button class="btn green sm" onclick="openCollectFee(\'' + r.studentId + '\',\'' + r.id + '\')">' + t('collectBtn') + '</button> ' + waReminderBtn(r.id, r.studentId) + ' <button class="btn ghost sm" onclick="openEditFee(\'' + r.id + '\')">' + t('editBtn') + '</button> <button class="btn danger sm" onclick="deleteFeeRecord(\'' + r.id + '\')">' + t('deleteBtn') + '</button>') : '<span class="muted">—</span>') + '</td></tr>'; // v88: a principal sees the fee list read-only — no Collect/Delete/WhatsApp; v92: an accountant collects + reminds but never deletes (deleteFeeRecord refuses non-school anyway)
+      '<td class="nowrap">' + receiptCellForRecord(r) + '</td>' +
+      '<td>' + (r.status === 'Pending' ? (state.role === 'principal' ? '<span class="muted">—</span>' : state.role === 'accountant' ? '<div class="fee-act-btns"><button class="btn green sm" onclick="openCollectFee(\'' + r.studentId + '\',\'' + r.id + '\')">' + t('collectBtn') + '</button>' + waReminderBtn(r.id, r.studentId) + '</div>' : '<div class="fee-act-btns"><button class="btn green sm" onclick="openCollectFee(\'' + r.studentId + '\',\'' + r.id + '\')">' + t('collectBtn') + '</button>' + waReminderBtn(r.id, r.studentId) + '<button class="btn ghost sm" onclick="openEditFee(\'' + r.id + '\')">' + t('editBtn') + '</button><button class="btn danger sm" onclick="deleteFeeRecord(\'' + r.id + '\')">' + t('deleteBtn') + '</button></div>') : '<span class="muted">—</span>') + '</td></tr>'; // v88: a principal sees the fee list read-only — no Collect/Delete/WhatsApp; v92: an accountant collects + reminds but never deletes (deleteFeeRecord refuses non-school anyway)
   }).join('');
   return '<div class="page-head"><div><h2>' + t('fees') + '</h2><p>' + (loadingFee ? t('collectedW') + ' — • ' + t('pendingW') + ' — (' + feeRangeLabel() + ')' : t('collectedW') + ' ' + inr(ft.collected) + ' • ' + t('pendingW') + ' ' + inr(ft.pending) + ' (' + feeRangeLabel() + ')') + '</p></div>' +
     '<div class="toolbar"><div class="pill-tabs">' + ['All', 'Pending', 'Collected'].map(function (x) {
-      return '<button class="' + (f === x ? 'on' : '') + '" onclick="state.feeFilter=\'' + x + '\';state.feeLimit=120;renderPage()">' + (x === 'All' ? t('allW') : x === 'Pending' ? t('pendingW') : t('collectedW')) + '</button>';
+      return '<button class="' + (f === x ? 'on' : '') + '" onclick="state.feeFilter=\'' + x + '\';state.feeLimit=25;renderPage()">' + (x === 'All' ? t('allW') : x === 'Pending' ? t('pendingW') : t('collectedW')) + '</button>';
     }).join('') + '</div>' +
-    '<select onchange="state.feeType=this.value;state.feeLimit=120;renderPage()" aria-label="Fee type">' + typeOpts + '</select>' +
+    '<select onchange="state.feeType=this.value;state.feeLimit=25;renderPage()" aria-label="Fee type">' + typeOpts + '</select>' +
     '<input id="feeSearchInput" placeholder="' + t('searchFee') + '" value="' + esc(state.feeSearch) + '" oninput="state.feeSearch=this.value;filterFees(this.value)" class="minw-200">' +
     '<button class="btn ghost" onclick="printFeeList()">🖨 ' + t('printList') + '</button></div></div>' +
     '<div class="stats">' +
@@ -1419,7 +1423,7 @@ function feesPage() {
     '<div class="card"><div class="tbl-wrap fee-list-tbl"><table><thead><tr><th>' + t('thStudent') + '</th><th>' + t('thEnr') + '</th><th>' + t('thClass') + '</th><th>' + t('thMonth') + '</th><th>' + t('thType') + '</th><th>' + t('thAmount') + '</th><th>' + t('thDate') + '</th><th>' + t('thStatus') + '</th><th>' + t('thReceipt') + '</th><th>' + t('thAction') + '</th></tr></thead><tbody id="feeBody">' +
     (loadingFee ? '<tr><td colspan="10"><div class="skeleton sk-block sk-h-96">&nbsp;</div></td></tr>' : (rows || '<tr><td colspan="10"><div class="empty">' + t('tNoMatch') + '</div></td></tr>')) + '<tr id="feeNoMatch" style="display:none"><td colspan="10"><div class="empty">' + t('tNoMatch') + '</div></td></tr></tbody></table></div>' +
     '<p class="muted mt-10" id="feeCount">' + (loadingFee ? '— ' + t('recordsWord') : t('showingRec') + ' ' + shown + ' ' + t('ofRec') + ' ' + list.length + ' ' + t('recordsWord')) + '</p>' +
-    (list.length > shown ? '<div class="mt-10"><button class="btn ghost" onclick="state.feeLimit=(state.feeLimit||120)+120;renderPage()">' + t('loadMore') + '</button></div>' : '') + '</div>' +
+    (list.length > shown ? '<div class="mt-10"><button class="btn ghost" onclick="state.feeLimit=(state.feeLimit||25)+25;renderPage()">' + t('loadMore') + '</button></div>' : '') + '</div>' +
     (state.role === 'school' ? feeFormCard() + feeStructureCard() : ''); // v88: the fee-entry + fee-structure cards are school-only — a principal never sees them; v92: an accountant never sees them either
 }
 

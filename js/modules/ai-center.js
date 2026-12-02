@@ -759,7 +759,12 @@ function aiOpenConversation(convId) {
       });
       aiState.tab = 'chat';
       if (typeof renderPage === 'function') renderPage();
-      aiScrollChatBottom(true);
+      setTimeout(function () {
+        try {
+          var box = document.querySelector && document.querySelector('.ai-chat-box');
+          if (box) box.scrollTop = 0;
+        } catch (e) {}
+      }, 30);
     }
   }).catch(function () {});
 }
@@ -854,10 +859,24 @@ function aiRenderStagedApprovalBox(ap, hi) {
   return '<div class="notice mt-10"><div class="head-row"><b>🛡️ ' + esc(ap.preview_summary || ap.action_type || 'Proposed Action') + '</b><span class="badge ' + badge + '">' + esc(st) + '</span></div>' + verifyLine + btns + '</div>';
 }
 
+function aiActionLabel(actionType, hi) {
+  var map = {
+    create_notice: hi ? '📢 नोटिस पब्लिश' : '📢 Publish Notice',
+    assign_homework: hi ? '📝 होमवर्क दें' : '📝 Assign Homework',
+    create_task: hi ? '✅ AI टास्क' : '✅ Create Task',
+    draft_fee_reminder: hi ? '💰 फीस रिमाइंडर' : '💰 Fee Reminder',
+    mark_attendance: hi ? '📋 उपस्थिति दर्ज' : '📋 Mark Attendance',
+    add_student: hi ? '🎒 नया छात्र जोड़ें' : '🎒 Add Student',
+    record_fee_payment: hi ? '💵 फीस भुगतान दर्ज' : '💵 Record Fee Payment',
+    create_exam: hi ? '📊 परीक्षा बनाएँ' : '📊 Create Exam'
+  };
+  return map[actionType] || String(actionType || 'Action').replace(/_/g, ' ');
+}
+
 function aiVoiceControlsHtml(inputId, hi) {
   var vLang = aiGetVoiceLang();
   var micLbl = aiState.listening ? (hi ? '⏹ रोकें' : '⏹ Stop') : (hi ? '🎤 बोलें' : '🎤 Speak');
-  var langLbl = vLang === 'hi-IN' ? '🇮🇳 हिंदी' : '🇬🇧 EN';
+  var langLbl = vLang === 'hi-IN' ? 'हिंदी' : 'EN';
   return '<button type="button" class="ai-mic-btn' + (aiState.listening ? ' listening' : '') + '" onclick="aiToggleVoice(\'' + inputId + '\')" title="' + (hi ? 'बोलकर पूछें' : 'Speak your command') + '">' + micLbl + '</button>' +
     '<button type="button" class="ai-voice-lang" onclick="aiToggleVoiceLang()" title="' + (hi ? 'वॉइस भाषा बदलें' : 'Switch voice language') + '">' + langLbl + '</button>';
 }
@@ -987,7 +1006,7 @@ function aiCenterPage() {
     var chatCard = '<div class="card"><div class="head-row"><h3>💬 ' + (hi ? 'AI चैट (वॉइस + टेक्स्ट)' : 'AI Chat (Voice + Text)') + '</h3>' +
       '<div class="toolbar"><select class="ai-agent-select" aria-label="Select AI Agent" title="' + esc(selTitle) + '" onchange="aiState.agent=this.value">' + agentOpts + '</select>' +
       '<button type="button" class="btn ghost sm" onclick="aiToggleAutoSpeak()">' + (aiState.autoSpeak ? '🔊 ON' : '🔇 OFF') + '</button>' +
-      (aiState.messages.length ? '<button type="button" class="btn ghost sm" onclick="aiNewChat()">+ ' + (hi ? 'नई चैट' : 'New Chat') + '</button>' : '') +
+      (aiState.messages.length && !staleConvBanner ? '<button type="button" class="btn ghost sm" onclick="aiNewChat()">+ ' + (hi ? 'नई चैट' : 'New Chat') + '</button>' : '') +
       '</div></div>' +
       staleConvBanner +
       '<div class="ai-chat-box">' + msgsHtml + (aiState.sending ? '<div class="ai-msg bot"><div class="ai-msg-body">⏳ ' + (hi ? 'सोच रहा है…' : 'Thinking…') + '</div></div>' : '') + '</div>' +
@@ -1019,7 +1038,7 @@ function aiCenterPage() {
             : ap.status === 'executed'
             ? '<div class="toolbar mt-8"><button type="button" class="btn ghost sm" onclick="aiDecideApproval(\'' + esc(ap.id) + '\',\'rollback\')">↩ ' + (hi ? 'वापस लें (Rollback)' : 'Rollback') + '</button></div>'
             : '';
-          return '<div class="notice"><div class="head-row"><b>' + esc(ap.action_type || 'Action') + '</b><span class="badge ' + badge + '">' + esc(ap.status || 'pending') + '</span></div><p>' + esc(ap.preview_summary || '') + '</p>' + btns + '</div>';
+          return '<div class="notice"><div class="head-row"><b>' + esc(aiActionLabel(ap.action_type, hi)) + '</b> <span class="badge ' + badge + '">' + esc(ap.status || 'pending') + '</span></div><p>' + esc(ap.preview_summary || '') + '</p>' + btns + '</div>';
         }).join('')
       : '<div class="empty">' + (hi ? 'अभी कोई पेंडिंग अप्रूवल नहीं है।' : 'No pending AI actions awaiting approval.') + '</div>';
     // AI Tasks (old Tasks tab) fold into Approvals — one queue to watch.
@@ -1056,7 +1075,7 @@ function aiCenterPage() {
       usageGrid +
       '<div class="kv"><b>' + (hi ? 'AI कुंजी स्थिति' : 'AI Key Status') + '</b><span><span class="badge ' + (aiState.usage.keyConfigured ? 'green' : 'red') + '">' + (aiState.usage.keyConfigured ? (hi ? 'सेट है' : 'Configured') : (hi ? 'सेट नहीं है' : 'Not configured')) + '</span></span></div>' +
       '<div class="kv"><b>' + (hi ? 'औसत जवाब समय (माह)' : 'Avg Reply Latency (Month)') + '</b><span>' + (aiState.usage.avgLatencyMs ? Math.round(aiState.usage.avgLatencyMs) + ' ms' : '—') + '</span></div>' +
-      '<div class="kv"><b>' + (hi ? 'वॉइस इनपुट भाषा' : 'Voice Input Language') + '</b><span>' + (aiGetVoiceLang() === 'hi-IN' ? '🇮🇳 Hindi (hi-IN)' : '🇬🇧 English (en-IN)') + '</span></div>' +
+      '<div class="kv"><b>' + (hi ? 'वॉइस इनपुट भाषा' : 'Voice Input Language') + '</b><span>' + (aiGetVoiceLang() === 'hi-IN' ? 'Hindi (hi-IN)' : 'English (en-IN)') + '</span></div>' +
       '<div class="kv"><b>' + (hi ? 'PII सुरक्षा (Redaction)' : 'PII Redaction') + '</b><span><span class="badge green">' + (hi ? 'सक्रिय (आधार/फ़ोन सुरक्षित)' : 'Active (Aadhaar/Phone stripped)') + '</span></span></div>' +
       '<div class="kv"><b>' + (hi ? 'API कुंजी सुरक्षा' : 'API Key Storage') + '</b><span>' + (hi ? 'केवल सर्वर-साइड Supabase Secret' : 'Server-side Supabase Secrets only') + '</span></div>' +
       '<div class="kv"><b>' + (hi ? 'अप्रूवल सुरक्षा' : 'Write Protection') + '</b><span>' + (hi ? 'हर संवेदनशील कार्य के लिए मानव अनुमोदन अनिवार्य' : 'Explicit approval required for all write actions') + '</span></div>' +

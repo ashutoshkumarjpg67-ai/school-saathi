@@ -9404,24 +9404,22 @@ function settingsPage() {
   '<div><label>' + t('fEmail') + '</label><input id="fPfEm" value="' + esc(p.email) + '"></div>' +
   '<div><label>' + t('fSession') + '</label><select id="fPfSe">' + sessionSelectOpts(p.session) + '</select></div>' +
   '<div class="full"><label>' + t('fAddress') + '</label><input id="fPfAd" value="' + esc(p.address) + '"></div>' +
-  '<div class="full"><label>' + t('logoLabel') + '</label><div class="photo-row"><span id="fPfLogoPrev">' + logoPrev + '</span>' +
-  '<input type="file" id="fPfLogo" accept="image/*" onchange="onSchoolLogo(this)">' +
+  '<div class="full"><label for="fPfLogo">' + t('logoLabel') + '</label><div class="photo-row"><span id="fPfLogoPrev">' + logoPrev + '</span>' +
+  '<input type="file" id="fPfLogo" aria-label="' + esc(t('logoLabel')) + '" accept="image/*" onchange="onSchoolLogo(this)">' +
   '<button type="button" class="btn ghost sm" onclick="clearSchoolLogo()">' + t('removeLogo') + '</button></div>' +
   '<p class="muted">' + t('logoHint') + '</p></div>' +
   '</div><div class="actions toolbar-start"><button class="btn" type="submit">' + t('saveSettingsBtn') + '</button></div></form></div>' +
-  // live issue 14: the destructive actions live in their own
-  // Danger Zone card — never in the Save row, where a slip deletes
-  // the school. Same buttons, same handlers, only the placement
-  // changes; the password / school-name gates still apply.
-  '<div class="card maxw-680 mt-16 danger-zone"><h3>' + t('dangerZone') + '</h3><p class="card-sub">' + t('dangerZoneSub') + '</p><div class="actions toolbar-start">' +
-  '<button type="button" class="btn danger" onclick="resetAllData()">' + t('resetAllData') + '</button>' +
-  '<button type="button" class="btn danger" onclick="removeSchoolData()">' + t('removeDeviceData') + '</button>' +
-  '<button type="button" class="btn danger" onclick="deleteAccount()">' + t('delAccount') + '</button></div></div>' +
   '<div class="card maxw-680 mt-16"><h3>' + t('sbTitle') + '</h3><p class="card-sub" id="sbStatusLine">' + sbStatusText() + '</p><div id="sbSyncDetails">' + sbSyncDetailsHtml() + '</div><div id="sbSyncConflicts">' + sbSyncConflictsHtml() + '</div><div class="actions toolbar-start"><button type="button" class="btn" onclick="sbRetryMigration(this)">' + t('sbBackupNow') + '</button><button type="button" class="btn ghost" onclick="sbRetryDownload(this)">' + t('sbDownloadNow') + '</button>' + (state.user && state.user.role === 'school' && !state.user.sbUid ? '<button type="button" class="btn ghost" onclick="openLinkServerModal()">' + t('sbLinkServer') + '</button>' : '') + (sbSessionExpired ? '<button type="button" class="btn ghost" onclick="logout()">' + t('authLogin') + '</button>' : '') + '</div></div>' +
   '<div class="card maxw-680 mt-16"><h3>' + t('fullBackup') + '</h3><p class="card-sub">' + t('fullBackupSub') + '</p><div class="actions toolbar-start"><button type="button" class="btn" onclick="exportFullBackup()">' + t('backupExport') + '</button><label class="btn ghost pointer">' + t('backupImport') + '<input type="file" accept="application/json,.json" class="hidden" onchange="onBackupFileChosen(this)"></label></div></div>' +
   (typeof sbDisplayPrefsCard === 'function' ? sbDisplayPrefsCard() : '') +
   '<div class="card maxw-680 mt-16"><h3>' + t('raiseSupport') + '</h3><p class="card-sub">' + t('contactSub') + '</p><div class="actions toolbar-start"><button type="button" class="btn" onclick="openSupportForm()">' + t('raiseSupport') + '</button></div></div>' +
-  '<div class="card maxw-680 mt-16"><h3>' + t('legalTitle') + '</h3><p class="card-sub"><a href="privacy-policy.html" target="_blank" rel="noopener">' + t('privacyPolicy') + '</a> · <a href="terms-of-service.html" target="_blank" rel="noopener">' + t('termsOfService') + '</a></p></div>';
+  '<div class="card maxw-680 mt-16"><h3>' + t('legalTitle') + '</h3><p class="card-sub"><a href="privacy-policy.html" target="_blank" rel="noopener">' + t('privacyPolicy') + '</a> · <a href="terms-of-service.html" target="_blank" rel="noopener">' + t('termsOfService') + '</a></p></div>' +
+  // live issue 14: destructive actions live in their own Danger Zone card
+  // at the bottom of Settings — never near Save Profile.
+  '<div class="card maxw-680 mt-16 danger-zone"><h3>' + t('dangerZone') + '</h3><p class="card-sub">' + t('dangerZoneSub') + '</p><div class="actions toolbar-start">' +
+  '<button type="button" class="btn danger" onclick="resetAllData()">' + t('resetAllData') + '</button>' +
+  '<button type="button" class="btn danger" onclick="removeSchoolData()">' + t('removeDeviceData') + '</button>' +
+  '<button type="button" class="btn danger" onclick="deleteAccount()">' + t('delAccount') + '</button></div></div>';
 }
 function saveSettings(e) {
   e.preventDefault();

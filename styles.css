@@ -89,7 +89,9 @@ label{font-size:13.5px;font-weight:600;color:var(--text-2);display:block;margin-
 
 /* ---------- app shell (v170 EduNova Royal Indigo) ---------- */
 .app{display:flex;min-height:100vh}
-.sidebar{width:248px;background:linear-gradient(180deg,#2B2D7B 0%,#232568 100%);color:#E0E7FF;flex:none;display:flex;flex-direction:column;position:sticky;top:0;height:100vh;z-index:40;box-shadow:4px 0 20px rgba(43,45,123,.12)}
+.sidebar{width:248px;background:linear-gradient(180deg,#2B2D7B 0%,#232568 100%);color:#E0E7FF;flex:none;display:flex;flex-direction:column;position:sticky;top:0;height:100vh;align-self:flex-start;overflow-y:auto;z-index:40;box-shadow:4px 0 20px rgba(43,45,123,.12)}
+.nowrap{white-space:nowrap}
+.fee-act-btns{display:flex;align-items:center;gap:4px;flex-wrap:nowrap;white-space:nowrap}
 .side-brand{display:flex;align-items:center;gap:12px;padding:calc(18px + env(safe-area-inset-top, 0px)) 18px 16px;border-bottom:1px solid rgba(255,255,255,.10)}
 .side-brand .cap{width:38px;height:38px;border-radius:11px;background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.22);display:flex;align-items:center;justify-content:center;font-size:19px;flex:none}
 .side-brand b{color:#FFFFFF;font-size:17px;font-weight:800;letter-spacing:-.02em;display:block;line-height:1.15}
