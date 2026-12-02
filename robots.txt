@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://ashutoshkumarjpg67-ai.github.io/school-saathi/sitemap.xml
