@@ -137,7 +137,7 @@ describe('v185 Q-5 — approvals count shows "—" until loaded, then always', (
   test('once loaded the count always shows — (1), and (0) muted, never shifting', () => {
     const app = createAppContext();
     const one = renderAi(app, 'chat', { loaded: true, approvals: [{ status: 'pending' }] });
-    assert.match(one, /<span class="ai-tab-count">\(1\)<\/span>/, 'count 1 shown once loaded');
+    assert.match(one, /<span class="ai-tab-count ai-approval-pulse">\(1\)<\/span>/, 'count 1 shown once loaded');
     assert.match(one, /Pending Approvals<\/div><div class="val">1<\/div>/, 'stat shows 1 once loaded');
     const zero = renderAi(app, 'chat', { loaded: true, approvals: [] });
     assert.match(zero, /<span class="ai-tab-count zero">\(0\)<\/span>/, 'count 0 shown muted once loaded');
@@ -369,16 +369,16 @@ describe('v185 M-6 — CSS hygiene: no dead/duplicated rules, no visual change',
 });
 
 describe('v185 version markers', () => {
-  test('APP_VERSION, version.json and package.json are all 200', () => {
+  test('APP_VERSION, version.json and package.json are all 201', () => {
     const app = createAppContext();
-    assert.equal(app.get('APP_VERSION'), 200);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8')).version, 200);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version, '200.0.0');
+    assert.equal(app.get('APP_VERSION'), 201);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8')).version, 201);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version, '201.0.0');
   });
-  test('sw.js cache is school-saathi-v200 with ?v=185 assets', () => {
+  test('sw.js cache is school-saathi-v201 with ?v=185 assets', () => {
     const SW_SRC = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-    assert.match(SW_SRC, /CACHE_NAME = 'school-saathi-v200'/);
-    assert.ok(SW_SRC.includes('app.js?v=200'), 'app.js?v=200 missing from sw.js precache');
+    assert.match(SW_SRC, /CACHE_NAME = 'school-saathi-v201'/);
+    assert.ok(SW_SRC.includes('app.js?v=201'), 'app.js?v=201 missing from sw.js precache');
   });
 });
 

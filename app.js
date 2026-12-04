@@ -35,7 +35,7 @@
 'use strict';
 
 /* ================= constants ================= */
-var APP_VERSION = 200;
+var APP_VERSION = 201;
 var DB_KEY = 'schoolSaathiDBv1';
 var SESSION_KEY = 'schoolSaathiSession';
 var SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // Phase 1 (CR-1/H-1): absolute max age of a local session — 30 days from the interactive login.
@@ -6396,8 +6396,12 @@ function todayIST() { // IST calendar date, in ANY runtime timezone.
   return new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
 }
 var toastTimer = null;
-function toast(msg) {
-  var t = $('toast'); t.textContent = msg; t.classList.add('show');
+function toast(msg, type) {
+  // v201 PR#128 B3: optional variant (success | error | info). Backward compatible: no type = default look.
+  var t = $('toast'); t.textContent = msg;
+  t.classList.remove('toast-success', 'toast-error', 'toast-info');
+  if (type === 'success' || type === 'error' || type === 'info') t.classList.add('toast-' + type);
+  t.classList.add('show');
   clearTimeout(toastTimer); toastTimer = setTimeout(function () {
     // v44: re-query the node (a re-render may have replaced it) and
     // clear the text when hiding, so stale text can never be read as
@@ -6433,8 +6437,8 @@ function donutSVG(segments, size, centerTop, centerBottom) {
     off += len;
   });
   return '<svg viewBox="0 0 200 200" width="' + size + '" height="' + size + '" role="img" aria-label="Donut chart">' + arcs +
-    '<text x="100" y="96" text-anchor="middle" font-size="30" font-weight="800" fill="#0A1E4B">' + esc(centerTop) + '</text>' +
-    '<text x="100" y="120" text-anchor="middle" font-size="12.5" fill="#64748B">' + esc(centerBottom) + '</text></svg>';
+    '<text x="100" y="96" text-anchor="middle" font-size="30" font-weight="800" class="donut-val" fill="#0A1E4B">' + esc(centerTop) + '</text>' +
+    '<text x="100" y="120" text-anchor="middle" font-size="12.5" class="donut-sub" fill="#64748B">' + esc(centerBottom) + '</text></svg>';
 }
 function animateDonuts(root) {
   (root || document).querySelectorAll('.donut-arc').forEach(function (arc, i) {
@@ -8474,8 +8478,14 @@ function renderApp() {
   // still lands.
   if (pendingNav) { var pv148 = pendingNav; pendingNav = null; if (canAccessView(state.role, pv148)) { state.view = pv148; histPush({ view: state.view }); } }
   var nav = NAV[state.role] || [];
+  // v201 PR#128 B3: sidebar grouping — additive section headers, same buttons/ids.
+  var NAV_GROUP = { dashboard: 'main', ai: 'main', students: 'people', teachers: 'people', staff: 'people', classes: 'people', admissions: 'people', attendance: 'academics', exams: 'academics', onlineTests: 'academics', homework: 'academics', timetable: 'academics', results: 'academics', fees: 'finance', reports: 'insights', activityLog: 'insights', notices: 'communication', settings: 'system' };
+  var _lastG = '';
   $('sideNav').innerHTML = nav.map(function (n) {
-    return '<button class="' + (state.view === n[0] ? 'active' : '') + '" onmousedown="queueNav(\'' + n[0] + '\')" onclick="go(\'' + n[0] + '\')"><span class="ic">' + n[1] + '</span>' + esc(t(n[2])) + '</button>';
+    var g = NAV_GROUP[n[0]] || '';
+    var head = (g && g !== _lastG) ? '<div class="nav-group">' + esc(t('navGroup_' + g)) + '</div>' : '';
+    _lastG = g || _lastG;
+    return head + '<button class="' + (state.view === n[0] ? 'active' : '') + '" onmousedown="queueNav(\'' + n[0] + '\')" onclick="go(\'' + n[0] + '\')"><span class="ic">' + n[1] + '</span>' + esc(t(n[2])) + '</button>';
   }).join('');
   // v150: bottom nav removed entirely (user order 24 Nov 2026 — the emoji
   // tabs looked cheap/unprofessional). Navigation is sidebar-only again,
@@ -8998,13 +9008,24 @@ function schoolDashboard() {
     }).join('');
   }
   var logoHtml = db.profile.logo ? '<img class="dash-logo" src="' + esc(sbDisplayPhoto(db.profile.logo)) + '" alt="" onerror="this.remove()">' : '';
+  // v201: 'today at a glance' hero strip — only already-loaded data, never invented; unmarked -> '—'
+  var _attToday = (typeof ta !== 'undefined') ? ta : todayAtt();
+  var _attPct = (_attToday && _attToday.total) ? Math.round((_attToday.present || 0) / _attToday.total * 100) + '%' : '—';
+  var _pending = (typeof ft !== 'undefined' && ft) ? ft.pending : 0;
+  var heroStrip = '<div class="hero-strip stagger-in">' +
+    '<div class="hs-item"><span class="hs-lbl">Students</span><span class="hs-val kpi-count">' + (loading148 ? '—' : (db.students || []).length) + '</span><span class="hs-sub">enrolled</span></div>' +
+    '<div class="hs-item"><span class="hs-lbl">Teachers</span><span class="hs-val kpi-count">' + (loading148 ? '—' : (db.teachers || []).filter(function (x) { return !x.deleted; }).length) + '</span><span class="hs-sub">active</span></div>' +
+    '<div class="hs-item"><span class="hs-lbl">Attendance today</span><span class="hs-val kpi-count">' + (loading148 ? '—' : _attPct) + '</span><span class="hs-sub">' + (loading148 ? 'loading' : ((_attToday && _attToday.total) ? (_attToday.present + '/' + _attToday.total) : 'no data')) + '</span></div>' +
+    '<div class="hs-item"><span class="hs-lbl">Pending fees</span><span class="hs-val kpi-count">' + (loading148 ? '—' : ('₹' + Number(_pending || 0).toLocaleString('en-IN'))) + '</span><span class="hs-sub">outstanding</span></div>' +
+  '</div>';
   return '<div class="page-head"><div class="prof-head">' + logoHtml + '<div><h2>' + t('schoolDashboard') + '</h2><p>' + esc(db.profile.name) + (db.profile.city ? ', ' + esc(db.profile.city) : '') + '</p></div></div>' + // v148 (bug 3): no city, no ", " — same guard as the sidebar
     '<div class="toolbar"><button class="btn sm" onclick="downloadReportCSV(\'fees\')">⬇ ' + t('downloadReport') + '</button></div></div>' +
+  heroStrip +
   '<div class="action-grid">' +
-    '<button class="action-card" onmousedown="queueNav(\'attendance\')" onclick="go(\'attendance\')"><div class="ic">✅</div><b>' + t('qaMarkAtt') + '</b><span>' + t('qaMarkAttD') + '</span></button>' +
-    '<button class="action-card gold" onmousedown="queueNav(\'fees\')" onclick="go(\'fees\')"><div class="ic">💰</div><b>' + t('collectFeeBtn') + '</b><span>' + (loading148 ? t('loading') : '₹' + ft.pending.toLocaleString('en-IN') + ' ' + t('pendingW')) + '</span></button>' +
-    '<button class="action-card blue" onmousedown="queueNav(\'students\')" onclick="go(\'students\')"><div class="ic">🎒</div><b>' + t('qaAddStudent') + '</b><span>' + t('qaAddStudentD') + '</span></button>' +
-    '<button class="action-card green" onmousedown="queueNav(\'exams\')" onclick="go(\'exams\')"><div class="ic">📝</div><b>' + t('qaEnterMarks') + '</b><span>' + t('qaEnterMarksD') + '</span></button>' +
+    '<button class="action-card stagger-in" onmousedown="queueNav(\'attendance\')" onclick="go(\'attendance\')"><div class="ic">✅</div><b>' + t('qaMarkAtt') + '</b><span>' + t('qaMarkAttD') + '</span></button>' +
+    '<button class="action-card gold stagger-in" onmousedown="queueNav(\'fees\')" onclick="go(\'fees\')"><div class="ic">💰</div><b>' + t('collectFeeBtn') + '</b><span>' + (loading148 ? t('loading') : '₹' + ft.pending.toLocaleString('en-IN') + ' ' + t('pendingW')) + '</span></button>' +
+    '<button class="action-card blue stagger-in" onmousedown="queueNav(\'students\')" onclick="go(\'students\')"><div class="ic">🎒</div><b>' + t('qaAddStudent') + '</b><span>' + t('qaAddStudentD') + '</span></button>' +
+    '<button class="action-card green stagger-in" onmousedown="queueNav(\'exams\')" onclick="go(\'exams\')"><div class="ic">📝</div><b>' + t('qaEnterMarks') + '</b><span>' + t('qaEnterMarksD') + '</span></button>' +
   '</div>' +
   (loading148
     ? '<div class="stats">' + // v186 Batch 2 (M-3): skeleton stat tiles while the first sync runs — never a false 0

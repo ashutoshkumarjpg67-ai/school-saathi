@@ -1002,7 +1002,7 @@ function aiCenterPage() {
   // false 0. Once loaded the count is ALWAYS shown (even 0, muted) so
   // the tab bar never shifts width when the count arrives.
   var apprCountHtml = aiState.approvalsLoaded
-    ? '<span class="ai-tab-count' + (pendApprCount ? '' : ' zero') + '">(' + pendApprCount + ')</span>'
+    ? '<span class="ai-tab-count' + (pendApprCount ? ' ai-approval-pulse' : ' zero') + '">(' + pendApprCount + ')</span>'
     : '<span class="ai-tab-count">—</span>';
   var tabs = [
     ['chat',      '💬', hi ? 'चैट' : 'Chat', ''],

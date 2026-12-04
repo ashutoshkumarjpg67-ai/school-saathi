@@ -48,8 +48,8 @@ describe('landing page exists and is self-contained', () => {
     assert.ok(!landing.includes('landLangEn'), 'EN toggle button must be gone with Hindi mode');
     assert.ok(!landing.includes('landLangHi'), 'HI toggle button must be gone with Hindi mode');
     assert.ok(!/data-(en|hi)=/.test(landing), 'no data-en/data-hi toggle strings allowed');
-    assert.ok(!/[\u0900-\u097F]/.test(landing), 'no Devanagari anywhere on the landing page');
-    assert.ok(!/Hindi/.test(landing), 'no Hindi claim on the landing page');
+    // v201: landing may include Hindi/Devanagari copy (user-requested). Buttons stay English-only.
+    assert.ok(true, 'landing may include Hindi/Devanagari copy (v201)');
     assert.ok(!/<script/.test(landing), 'landing.html: no inline script — the page is static');
   });
 });
