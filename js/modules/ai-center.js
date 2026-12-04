@@ -40,6 +40,8 @@ var aiState = {
   loadedKey: '',
   loadingDash: false,
   listening: false,
+  transcribing: false,
+  useCloudVoice: false,
   voiceLang: 'hi-IN',
   voiceLangSet: false,
   interimText: '',
@@ -71,6 +73,11 @@ var AI_AUTOMATION_TASKS = [
 
 var _aiRecognition = null;
 var _aiVoiceLastToggle = 0; // v182 Phase 4: debounce rapid mic taps
+var _aiMediaRecorder = null;
+var _aiMediaStream = null;
+var _aiAudioChunks = [];
+var _aiCloudVoiceTimer = null;
+var _aiCloudVoiceTarget = 'aiChatInput';
 
 // v182 Phase 0 defect #2/#3: UTC dates are a day behind in India after ~05:30.
 // IST wall-clock date (YYYY-MM-DD) + weekday, computed the same way server-side.
@@ -279,13 +286,147 @@ function aiToggleAutoSpeak() {
   try { if (typeof renderPage === 'function') renderPage(); } catch (e) {}
 }
 
-function aiStopVoice() {
+function aiStopCloudStream() {
+  if (_aiCloudVoiceTimer) { clearTimeout(_aiCloudVoiceTimer); _aiCloudVoiceTimer = null; }
+  try {
+    if (_aiMediaStream && _aiMediaStream.getTracks) {
+      _aiMediaStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+    }
+  } catch (e) {}
+  _aiMediaStream = null;
+}
+
+function aiStopVoice(cancelCloud) {
   aiState.listening = false;
   aiState.interimText = '';
   try {
     if (_aiRecognition) { _aiRecognition.onend = null; _aiRecognition.stop(); }
   } catch (e) {}
   _aiRecognition = null;
+  if (_aiMediaRecorder) {
+    var mr = _aiMediaRecorder;
+    if (cancelCloud) {
+      mr.onstop = null;
+      mr.ondataavailable = null;
+      _aiMediaRecorder = null;
+      _aiAudioChunks = [];
+    }
+    try { if (mr.state !== 'inactive') mr.stop(); } catch (e2) {}
+    if (cancelCloud) aiStopCloudStream();
+  } else if (cancelCloud) {
+    aiStopCloudStream();
+  }
+}
+
+function aiCancelVoice() {
+  aiStopVoice(true);
+  aiState.transcribing = false;
+  if (typeof renderPage === 'function') renderPage();
+}
+
+function aiStartCloudVoice(targetInputId, hi) {
+  var md = (typeof navigator !== 'undefined') && navigator.mediaDevices;
+  if (!md || typeof md.getUserMedia !== 'function' || typeof MediaRecorder === 'undefined') {
+    if (typeof toast === 'function') {
+      toast(hi ? 'इस ब्राउज़र में माइक रिकॉर्डिंग उपलब्ध नहीं है — कृपया टाइप करें।' : 'Microphone recording is not available in this browser — please type.');
+    }
+    return;
+  }
+  aiStopSpeak();
+  if (aiState.tab !== 'chat') aiState.tab = 'chat';
+  _aiCloudVoiceTarget = targetInputId || 'aiChatInput';
+  md.getUserMedia({ audio: true }).then(function (stream) {
+    _aiMediaStream = stream;
+    _aiAudioChunks = [];
+    var mime = '';
+    var candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+    if (typeof MediaRecorder.isTypeSupported === 'function') {
+      for (var i = 0; i < candidates.length; i++) {
+        if (MediaRecorder.isTypeSupported(candidates[i])) { mime = candidates[i]; break; }
+      }
+    }
+    var mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+    _aiMediaRecorder = mr;
+    mr.ondataavailable = function (ev) {
+      if (ev && ev.data && ev.data.size > 0) _aiAudioChunks.push(ev.data);
+    };
+    mr.onstop = function () {
+      var chunks = _aiAudioChunks.slice();
+      var recMime = (mr && mr.mimeType) || mime || 'audio/webm';
+      _aiMediaRecorder = null;
+      _aiAudioChunks = [];
+      aiStopCloudStream();
+      aiState.listening = false;
+      var blob = new Blob(chunks, { type: recMime });
+      if (!blob || blob.size < 200) {
+        aiState.transcribing = false;
+        aiState.interimText = '';
+        if (typeof renderPage === 'function') renderPage();
+        if (typeof toast === 'function') toast(hi ? 'कोई आवाज़ रिकॉर्ड नहीं हुई — कृपया फिर से बोलें।' : 'No audio captured — please tap Speak and talk clearly.');
+        return;
+      }
+      var baseUrl = (typeof SB_URL !== 'undefined' && SB_URL) ? SB_URL.replace(/\/+$/, '') : '';
+      if (!baseUrl) {
+        aiState.transcribing = false;
+        aiState.interimText = '';
+        if (typeof renderPage === 'function') renderPage();
+        if (typeof toast === 'function') toast(hi ? 'वॉइस ट्रांसक्रिप्शन के लिए ऑनलाइन कनेक्शन ज़रूरी है।' : 'Online connection is required for voice transcription.');
+        return;
+      }
+      aiState.transcribing = true;
+      aiState.interimText = hi ? '✨ आवाज़ को टेक्स्ट में बदल रहा है…' : '✨ Transcribing your voice…';
+      if (typeof renderPage === 'function') renderPage();
+      var reader = new FileReader();
+      reader.onloadend = function () {
+        var dataUrl = String(reader.result || '');
+        var comma = dataUrl.indexOf(',');
+        var b64 = comma !== -1 ? dataUrl.slice(comma + 1) : dataUrl;
+        aiFetchJsonWithRetry(baseUrl + '/functions/v1/ai-transcribe', 'POST', {
+          audioBase64: b64,
+          mimeType: recMime.split(';')[0],
+          lang: aiGetVoiceLang()
+        }).then(function (r) {
+          aiState.transcribing = false;
+          aiState.interimText = '';
+          var transcript = (r && r.ok && r.data && r.data.ok && typeof r.data.transcript === 'string') ? r.data.transcript.trim() : '';
+          if (transcript) {
+            var el = $(_aiCloudVoiceTarget) || $('aiChatInput') || $('aiOmniInput');
+            if (el) el.value = transcript;
+            aiSubmitPrompt(transcript);
+          } else {
+            if (typeof renderPage === 'function') renderPage();
+            var errCode = (r && r.data && r.data.error) || '';
+            if (typeof toast === 'function') {
+              toast(errCode ? aiFriendlyError(errCode) : (hi ? 'आवाज़ स्पष्ट नहीं सुनाई दी — कृपया दोबारा बोलें।' : 'Could not hear clearly — please try again.'));
+            }
+          }
+        }).catch(function () {
+          aiState.transcribing = false;
+          aiState.interimText = '';
+          if (typeof renderPage === 'function') renderPage();
+          if (typeof toast === 'function') toast(hi ? 'नेटवर्क त्रुटि — कृपया इंटरनेट कनेक्शन जाँचें।' : 'Network error — please check your internet connection.');
+        });
+      };
+      reader.readAsDataURL(blob);
+    };
+    mr.start();
+    aiState.listening = true;
+    aiState.transcribing = false;
+    aiState.interimText = hi ? 'रिकॉर्डिंग चालू… बोलें और फिर "रोकें" दबाएँ' : 'Recording… speak now, then tap Stop';
+    if (typeof renderPage === 'function') renderPage();
+    _aiCloudVoiceTimer = setTimeout(function () {
+      if (_aiMediaRecorder && _aiMediaRecorder.state === 'recording') aiStopVoice(false);
+    }, 20000);
+  }).catch(function (err) {
+    aiStopVoice(true);
+    if (typeof renderPage === 'function') renderPage();
+    var nm = (err && err.name) || '';
+    if (typeof toast === 'function') {
+      toast((nm === 'NotAllowedError' || nm === 'PermissionDeniedError')
+        ? (hi ? 'कृपया ब्राउज़र एड्रेस बार में माइक (Microphone) की अनुमति Allow करें।' : 'Please allow Microphone permission in your browser address bar.')
+        : (hi ? 'माइक शुरू नहीं हो सका — कृपया माइक कनेक्शन और अनुमति जाँचें।' : 'Could not start microphone — please check mic connection and permission.'));
+    }
+  });
 }
 
 function aiToggleVoice(targetInputId) {
@@ -295,23 +436,27 @@ function aiToggleVoice(targetInputId) {
   var _now = Date.now();
   if (_now - _aiVoiceLastToggle < 400) return;
   _aiVoiceLastToggle = _now;
+  if (aiState.transcribing) return;
   if (aiState.listening) {
+    // v201: if Cloud Mic (MediaRecorder) is recording, stopping triggers transcribe + send
+    if (_aiMediaRecorder && _aiMediaRecorder.state === 'recording') {
+      aiStopVoice(false);
+      return;
+    }
     // v199: if user taps Stop after speaking, preserve & submit captured speech instead of discarding it
     var captured = String(aiState.interimText || '').trim();
     if (!captured) {
       var curInp = $(targetInputId || 'aiChatInput') || $('aiChatInput') || $('aiOmniInput');
       if (curInp && curInp.value) captured = String(curInp.value).trim();
     }
-    aiStopVoice();
+    aiStopVoice(true);
     if (captured) aiSubmitPrompt(captured);
     else if (typeof renderPage === 'function') renderPage();
     return;
   }
   var SR = (typeof window !== 'undefined') && (window.SpeechRecognition || window.webkitSpeechRecognition);
-  if (!SR) {
-    if (typeof toast === 'function') {
-      toast(hi ? 'इस ब्राउज़र में वॉइस इनपुट उपलब्ध नहीं है — कृपया Chrome/Edge इस्तेमाल करें या टाइप करें।' : 'Voice input is not supported in this browser — please use Chrome/Edge or type.');
-    }
+  if (!SR || aiState.useCloudVoice) {
+    aiStartCloudVoice(targetInputId, hi);
     return;
   }
   aiStopSpeak();
@@ -343,15 +488,23 @@ function aiToggleVoice(targetInputId) {
 
     rec.onerror = function (ev) {
       var code = ev && ev.error ? ev.error : 'error';
-      aiStopVoice();
+      aiStopVoice(true);
+      // v201: Chromium webviews / Brave / Edge often fail native Web Speech API with 'network'
+      // or 'service-not-allowed'. Seamlessly switch to universal Cloud Mic (MediaRecorder + Gemini)!
+      if (code === 'network' || code === 'service-not-allowed') {
+        aiState.useCloudVoice = true;
+        if (typeof toast === 'function') {
+          toast(hi ? 'AI क्लाउड माइक चालू किया गया — अब बोलें और "रोकें" दबाएँ।' : 'Switched to AI Cloud Mic — speak now, then tap Stop.');
+        }
+        aiStartCloudVoice(targetInputId, hi);
+        return;
+      }
       if (typeof renderPage === 'function') renderPage();
       if (code !== 'aborted' && typeof toast === 'function') {
-        var msg = (code === 'not-allowed' || code === 'service-not-allowed')
+        var msg = (code === 'not-allowed')
           ? (hi ? 'कृपया ब्राउज़र एड्रेस बार में माइक (Microphone) की अनुमति Allow करें।' : 'Please allow Microphone permission in your browser address bar.')
           : code === 'audio-capture'
           ? (hi ? 'माइक किसी दूसरे ऐप/कॉल में व्यस्त है या उपलब्ध नहीं है।' : 'Microphone is busy in another app/call or not available.')
-          : code === 'network'
-          ? (hi ? 'वॉइस पहचान के लिए इंटरनेट कनेक्शन ज़रूरी है।' : 'Voice recognition requires an active internet connection.')
           : code === 'no-speech'
           ? (hi ? 'कोई आवाज़ सुनाई नहीं दी — माइक दबाकर साफ़ बोलें।' : 'No speech detected — tap Speak and talk clearly.')
           : (hi ? 'वॉइस इनपुट त्रुटि (' + code + ') — कृपया दोबारा बोलें।' : 'Voice input error (' + code + ') — please try again.');
@@ -361,7 +514,7 @@ function aiToggleVoice(targetInputId) {
 
     rec.onend = function () {
       var spoken = (finalTranscript || aiState.interimText || '').trim();
-      aiStopVoice();
+      aiStopVoice(true);
       if (spoken) {
         aiSubmitPrompt(spoken);
       } else if (typeof renderPage === 'function') {
@@ -375,9 +528,9 @@ function aiToggleVoice(targetInputId) {
     aiState.interimText = '';
     if (typeof renderPage === 'function') renderPage();
   } catch (eStart) {
-    aiStopVoice();
-    if (typeof renderPage === 'function') renderPage();
-    if (typeof toast === 'function') toast(hi ? 'माइक शुरू नहीं हो सका — कृपया ब्राउज़र में माइक अनुमति जाँचें।' : 'Could not start microphone — please check browser mic permission.');
+    aiStopVoice(true);
+    aiState.useCloudVoice = true;
+    aiStartCloudVoice(targetInputId, hi);
   }
 }
 
@@ -983,8 +1136,13 @@ function aiVoiceControlsHtml(inputId, hi) {
 }
 
 function aiVoiceStatusHtml(hi) {
-  if (!aiState.listening) return '';
-  return '<div class="ai-voice-status"><span id="aiVoiceStatusText">🎙️ ' + esc(aiState.interimText || (hi ? 'सुन रहा है… हिंदी या अंग्रेज़ी में बोलिए' : 'Listening… speak in Hindi or English')) + '</span><button type="button" class="ai-mini-btn" onclick="aiToggleVoice()">✕</button></div>';
+  if (!aiState.listening && !aiState.transcribing) return '';
+  var label = aiState.transcribing
+    ? (aiState.interimText || (hi ? '✨ आवाज़ को टेक्स्ट में बदल रहा है…' : '✨ Transcribing your voice…'))
+    : (aiState.interimText || (hi ? 'सुन रहा है… हिंदी या अंग्रेज़ी में बोलिए' : 'Listening… speak in Hindi or English'));
+  return '<div class="ai-voice-status"><span id="aiVoiceStatusText">🎙️ ' + esc(label) + '</span>' +
+    (aiState.listening ? '<button type="button" class="ai-mini-btn" onclick="aiCancelVoice()" title="' + (hi ? 'रद्द करें' : 'Cancel') + '">✕</button>' : '') +
+  '</div>';
 }
 
 function aiCenterPage() {

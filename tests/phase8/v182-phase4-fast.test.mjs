@@ -43,7 +43,7 @@ test('v182 Phase 4: version markers are in sync at 201 (mirrors scripts/check-ve
   const htmlVs = [...html.matchAll(/\?v=(\d+)/g)].map((m) => Number(m[1]));
   assert.ok(htmlVs.length >= 3, 'index.html ?v= count');
   for (const v of htmlVs) assert.equal(v, 201);
-  assert.match(html, /v201<br>/);
+  assert.match(html, />v201<br>/);
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
   assert.match(sw, /CACHE_NAME = 'school-saathi-v201'/);
   const swVs = [...sw.matchAll(/\?v=(\d+)/g)].map((m) => Number(m[1]));
