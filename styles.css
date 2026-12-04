@@ -188,11 +188,13 @@ label{font-size:13.5px;font-weight:600;color:var(--text-2);display:block;margin-
 .tbl-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:14px;background:#fff}
 table{width:100%;border-collapse:collapse;font-size:var(--text-sm);font-variant-numeric:tabular-nums}
 th{text-align:left;padding:12px 16px;background:var(--bg-soft);color:var(--muted);font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;border-bottom:1px solid var(--border);white-space:nowrap}
-/* v201 PR#128 B3: sticky header inside the scrollable table wrapper */
-.tbl-wrap{max-height:calc(100vh - 220px);overflow-y:auto}
-.tbl-wrap table thead th{position:sticky;top:0;z-index:2}
-@media (max-width:640px){.tbl-wrap{max-height:none;overflow-y:visible}}
-@media print{.tbl-wrap{max-height:none!important;overflow:visible!important}}
+/* v201 PR#128 B3: sticky header inside a bounded, scrollable wrapper — opt-in per long list.
+   Deliberately NOT applied to every .tbl-wrap: a global max-height/overflow-y caused nested
+   scrollbars and clipped short/printed tables. So scope it to the two long list tables only. */
+.tbl-wrap.stu-list-tbl,.tbl-wrap.fee-list-tbl{max-height:calc(100vh - 220px);overflow-y:auto}
+.tbl-wrap.stu-list-tbl table thead th,.tbl-wrap.fee-list-tbl table thead th{position:sticky;top:0;z-index:2}
+@media (max-width:640px){.tbl-wrap.stu-list-tbl,.tbl-wrap.fee-list-tbl{max-height:none;overflow-y:visible}}
+@media print{.tbl-wrap.stu-list-tbl,.tbl-wrap.fee-list-tbl{max-height:none!important;overflow:visible!important}}
 td{padding:13px 16px;border-bottom:1px solid #F1F5F9;vertical-align:middle}
 tr:last-child td{border-bottom:0}
 tbody tr{transition:background .12s}
