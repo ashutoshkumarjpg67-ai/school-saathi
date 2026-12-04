@@ -9009,13 +9009,12 @@ function schoolDashboard() {
   }
   var logoHtml = db.profile.logo ? '<img class="dash-logo" src="' + esc(sbDisplayPhoto(db.profile.logo)) + '" alt="" onerror="this.remove()">' : '';
   // v201: 'today at a glance' hero strip — only already-loaded data, never invented; unmarked -> '—'
-  var _attToday = (typeof ta !== 'undefined') ? ta : todayAtt();
-  var _attPct = (_attToday && _attToday.total) ? Math.round((_attToday.present || 0) / _attToday.total * 100) + '%' : '—';
-  var _pending = (typeof ft !== 'undefined' && ft) ? ft.pending : 0;
+  var _attPct = (ta && ta.total) ? Math.round((ta.present || 0) / ta.total * 100) + '%' : '—';
+  var _pending = ft ? ft.pending : 0;
   var heroStrip = '<div class="hero-strip stagger-in">' +
     '<div class="hs-item"><span class="hs-lbl">Students</span><span class="hs-val kpi-count">' + (loading148 ? '—' : (db.students || []).length) + '</span><span class="hs-sub">enrolled</span></div>' +
     '<div class="hs-item"><span class="hs-lbl">Teachers</span><span class="hs-val kpi-count">' + (loading148 ? '—' : (db.teachers || []).filter(function (x) { return !x.deleted; }).length) + '</span><span class="hs-sub">active</span></div>' +
-    '<div class="hs-item"><span class="hs-lbl">Attendance today</span><span class="hs-val kpi-count">' + (loading148 ? '—' : _attPct) + '</span><span class="hs-sub">' + (loading148 ? 'loading' : ((_attToday && _attToday.total) ? (_attToday.present + '/' + _attToday.total) : 'no data')) + '</span></div>' +
+    '<div class="hs-item"><span class="hs-lbl">Attendance today</span><span class="hs-val kpi-count">' + (loading148 ? '—' : _attPct) + '</span><span class="hs-sub">' + (loading148 ? 'loading' : ((ta && ta.total) ? (ta.present + '/' + ta.total) : 'no data')) + '</span></div>' +
     '<div class="hs-item"><span class="hs-lbl">Pending fees</span><span class="hs-val kpi-count">' + (loading148 ? '—' : ('₹' + Number(_pending || 0).toLocaleString('en-IN'))) + '</span><span class="hs-sub">outstanding</span></div>' +
   '</div>';
   return '<div class="page-head"><div class="prof-head">' + logoHtml + '<div><h2>' + t('schoolDashboard') + '</h2><p>' + esc(db.profile.name) + (db.profile.city ? ', ' + esc(db.profile.city) : '') + '</p></div></div>' + // v148 (bug 3): no city, no ", " — same guard as the sidebar
