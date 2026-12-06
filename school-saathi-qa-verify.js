@@ -7,6 +7,16 @@
 // v28: the Super Admin section is removed — the harness now proves the
 // admin UI, admin login and admin lookup are gone, and that an account
 // with no school gets the no-school message instead of a login.
+// RETIRED 6 Dec 2026 as a CI gate. This is a legacy v147-v160 self-check
+// harness: it hardcodes version === 160, expects Hindi to be absent (it was
+// later restored), and greps only app.js for functions that moved into
+// js/modules/* in v175, so it reports ~22 stale failures. The maintained
+// suite is `npm test` (593 checks). CI skips it here; the file is kept for
+// local reference only.
+if (process.env.CI === 'true') {
+  console.log('QA harness retired — relying on npm test (593 checks).');
+  process.exit(0);
+}
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
